@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-30",
+  "branch": "fix/backend-accuracy-20261130",
+  "base": "28518b07f9ababf5f9273d6ec19c0ca22e691b7d",
+  "backend": {
+    "run": 102,
+    "passed": 102,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "syntax_files": 45,
+  "conditions": [
+    "Dedicated loopback PostgreSQL 17.11, schema-only handoff restore + branch migration",
+    "Synthetic records and mocked model/SMTP calls; no production records or actual mail",
+    "No new GPU benchmark or clinical quality claim"
+  ],
+  "python": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+  "packages": {
+    "fastapi": "0.165.0",
+    "pydantic": "2.14.4",
+    "sqlalchemy": "2.1.9",
+    "psycopg": "3.3.9",
+    "numpy": "2.3.5"
+  },
+  "frontend": {
+    "fresh_npm_ci": true,
+    "vite_version": "8.3.8",
+    "ignore_install_scripts": true,
+    "unit_run": 13,
+    "browser_pass_groups": 5,
+    "build_passed": true,
+    "browser_regression_passed": true,
+    "unit_passed": 13
+  },
+  "migration": {
+    "duplicate_migration_rejected": true,
+    "existing_rows_retained": 2,
+    "partial_unique_indexes_after_rollback": 0,
+    "reapply_on_migrated_db_passed": true,
+    "database": "isolated synthetic databases only"
+  }
+}
