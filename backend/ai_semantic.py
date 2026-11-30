@@ -5,7 +5,9 @@ EMBEDDING_DIM = 384
 MAX_SEMANTIC_CANDIDATES = 30
 
 
-def search_semantic(query_vector, diseases, chunks, matrix):
+def search_semantic(query_vector, diseases, chunks, matrix, *, candidate_limit=MAX_SEMANTIC_CANDIDATES):
+    if candidate_limit is not None and (type(candidate_limit) is not int or candidate_limit < 1):
+        raise ValueError('검색 후보 제한은 양의 정수 또는 None이어야 합니다.')
     query = np.asarray(query_vector, dtype=np.float64)
     if query.shape != (EMBEDDING_DIM,) or not np.isfinite(query).all():
         raise ValueError('입력 벡터는 유효한 숫자 384개여야 합니다.')
@@ -48,7 +50,7 @@ def search_semantic(query_vector, diseases, chunks, matrix):
             best[disease_id] = {'id': disease_id, 'name': names[disease_id], 'semanticScore': score,
                                 'bestChunkId': chunk['chunk_id']}
     ranked = sorted(best.values(), key=lambda row: (-row['semanticScore'], row['name'], row['id']))
-    return [{**row, 'rank': rank} for rank, row in enumerate(ranked[:MAX_SEMANTIC_CANDIDATES], 1)]
+    return [{**row, 'rank': rank} for rank, row in enumerate(ranked[:candidate_limit], 1)]
 
 
 def make_semantic_rank(embedder, chunks, matrix):

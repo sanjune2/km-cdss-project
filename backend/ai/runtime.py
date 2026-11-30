@@ -9,7 +9,7 @@ from urllib.parse import quote
 import numpy as np
 
 from ai_rrf import fuse_rrf, rank_keywords
-from ai_semantic import search_semantic
+from ai_semantic import search_semantic, MAX_SEMANTIC_CANDIDATES
 from scripts.load_search_data import (
     DATA_FILES, check_chunk_links, check_npy_matrix, check_references,
     check_unique_ids, check_vector_contents, read_jsonl,
@@ -93,6 +93,7 @@ def load_runtime(root):
             "embeddingModel": MODEL_ID, "embeddingRevision": MODEL_REVISION,
             "chunkPolicies": sorted({row["chunk_policy_version"] for row in chunks}),
             "searchScope": "v1.3-44", "expressionLinks": digest.hexdigest()[:48],
+            "retrievalEvidencePolicy": "own-disease-chunk-v2",
         },
     }
 
@@ -107,16 +108,22 @@ def diseases_for(symptoms, data, assessment=None):
         return []
     by_id = {row["DIS_UNIQN"]: row for row in data["diseases"]}
     keyword_ids, keyword_ranks = rank_keywords(terms, data['keywords'], data['diseases'])
-    semantic = search_semantic(
+    # Retain each disease's own best chunk for provenance even when it enters
+    # through keywords outside the semantic top 30. The fusion cutoff stays 30.
+    evidence_matches = search_semantic(
         data["embedder"].encode_query(' '.join(search_terms)), data["diseases"], data["chunks"], data["matrix"],
+        candidate_limit=None,
     )
+    semantic = evidence_matches[:MAX_SEMANTIC_CANDIDATES]
     semantic_by_id = {row["id"]: row for row in semantic}
+    evidence_by_id = {row["id"]: row for row in evidence_matches}
     chunks = {row["chunk_id"]: row for row in data["chunks"]}
     rows = fuse_rrf(keyword_ids, list(semantic_by_id), data["diseases"], keyword_ranks=keyword_ranks)
     for row in rows:
         item_id = row["id"]
         match = semantic_by_id.get(item_id)
-        sources = disease_evidence(by_id[item_id], chunks[match["bestChunkId"]]) if match else []
+        evidence_match = evidence_by_id.get(item_id)
+        sources = disease_evidence(by_id[item_id], chunks[evidence_match["bestChunkId"]]) if evidence_match else []
         row["evidence"] = [evidence_response(source) for source in sources]
         row["explanation"] = explanation(sources)
         row["_sources"] = sources
@@ -124,6 +131,8 @@ def diseases_for(symptoms, data, assessment=None):
             "name": row["name"],
             "keywordRank": keyword_ranks.get(item_id),
             "semantic": match,
+            "evidenceChunkId": evidence_match["bestChunkId"] if evidence_match else None,
+            "evidenceSelection": ("SEMANTIC_PATH" if match else "OWN_DISEASE_OUTSIDE_SEMANTIC_TOP30") if sources else None,
             "affirmedTerms": terms,
         }
     return rows

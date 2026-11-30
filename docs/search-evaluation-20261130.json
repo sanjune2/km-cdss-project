@@ -1,0 +1,391 @@
+{
+  "date": "2026-11-30",
+  "before_commit": "28518b07f9ababf5f9273d6ec19c0ca22e691b7d",
+  "current_commit": "8d731f664842635be37209b092485e47d7edab69",
+  "embedding_model": "intfloat/multilingual-e5-small",
+  "embedding_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "embedding_actual": true,
+  "embedding_device": "CPU; retrieval comparison only, no latency claim",
+  "context_model_run": false,
+  "context_mode": "identical full-query semantic proxy and registered phrase extraction",
+  "clinical_gold": false,
+  "independent_holdout": false,
+  "selected_keyword_weight": 1,
+  "metrics": {
+    "legacy_development": {
+      "before": {
+        "total": 70,
+        "evaluated": 49,
+        "unresolved": 21,
+        "hit@1": {
+          "count": 12,
+          "rate": 0.24489795918367346
+        },
+        "hit@3": {
+          "count": 31,
+          "rate": 0.6326530612244898
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7142857142857143
+        },
+        "anchor_mrr": 0.46537536426492004,
+        "returned_anchor": 49
+      },
+      "current": {
+        "total": 70,
+        "evaluated": 49,
+        "unresolved": 21,
+        "hit@1": {
+          "count": 18,
+          "rate": 0.3673469387755102
+        },
+        "hit@3": {
+          "count": 32,
+          "rate": 0.6530612244897959
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7142857142857143
+        },
+        "anchor_mrr": 0.5297676046775688,
+        "returned_anchor": 49
+      },
+      "weight-1": {
+        "total": 70,
+        "evaluated": 49,
+        "unresolved": 21,
+        "hit@1": {
+          "count": 18,
+          "rate": 0.3673469387755102
+        },
+        "hit@3": {
+          "count": 32,
+          "rate": 0.6530612244897959
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7142857142857143
+        },
+        "anchor_mrr": 0.5297676046775688,
+        "returned_anchor": 49
+      }
+    },
+    "new_development": {
+      "before": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 13,
+          "rate": 0.29545454545454547
+        },
+        "hit@3": {
+          "count": 30,
+          "rate": 0.6818181818181818
+        },
+        "hit@5": {
+          "count": 34,
+          "rate": 0.7727272727272727
+        },
+        "anchor_mrr": 0.5021419552669554,
+        "returned_anchor": 43
+      },
+      "current": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 20,
+          "rate": 0.45454545454545453
+        },
+        "hit@3": {
+          "count": 31,
+          "rate": 0.7045454545454546
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7954545454545454
+        },
+        "anchor_mrr": 0.5887220418470416,
+        "returned_anchor": 43
+      },
+      "weight-1": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 20,
+          "rate": 0.45454545454545453
+        },
+        "hit@3": {
+          "count": 31,
+          "rate": 0.7045454545454546
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7954545454545454
+        },
+        "anchor_mrr": 0.5887220418470416,
+        "returned_anchor": 43
+      }
+    },
+    "frozen_source_comparison": {
+      "before": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 16,
+          "rate": 0.36363636363636365
+        },
+        "hit@3": {
+          "count": 27,
+          "rate": 0.6136363636363636
+        },
+        "hit@5": {
+          "count": 34,
+          "rate": 0.7727272727272727
+        },
+        "anchor_mrr": 0.5298160173160172,
+        "returned_anchor": 44
+      },
+      "current": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 21,
+          "rate": 0.4772727272727273
+        },
+        "hit@3": {
+          "count": 29,
+          "rate": 0.6590909090909091
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7954545454545454
+        },
+        "anchor_mrr": 0.6039411976911976,
+        "returned_anchor": 44
+      },
+      "weight-1": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 21,
+          "rate": 0.4772727272727273
+        },
+        "hit@3": {
+          "count": 29,
+          "rate": 0.6590909090909091
+        },
+        "hit@5": {
+          "count": 35,
+          "rate": 0.7954545454545454
+        },
+        "anchor_mrr": 0.6039411976911976,
+        "returned_anchor": 44
+      }
+    },
+    "exact_source_integrity": {
+      "before": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 25,
+          "rate": 0.5681818181818182
+        },
+        "hit@3": {
+          "count": 35,
+          "rate": 0.7954545454545454
+        },
+        "hit@5": {
+          "count": 39,
+          "rate": 0.8863636363636364
+        },
+        "anchor_mrr": 0.7062184343434343,
+        "returned_anchor": 44
+      },
+      "current": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 34,
+          "rate": 0.7727272727272727
+        },
+        "hit@3": {
+          "count": 37,
+          "rate": 0.8409090909090909
+        },
+        "hit@5": {
+          "count": 40,
+          "rate": 0.9090909090909091
+        },
+        "anchor_mrr": 0.825536616161616,
+        "returned_anchor": 44
+      },
+      "weight-1": {
+        "total": 44,
+        "evaluated": 44,
+        "unresolved": 0,
+        "hit@1": {
+          "count": 34,
+          "rate": 0.7727272727272727
+        },
+        "hit@3": {
+          "count": 37,
+          "rate": 0.8409090909090909
+        },
+        "hit@5": {
+          "count": 40,
+          "rate": 0.9090909090909091
+        },
+        "anchor_mrr": 0.825536616161616,
+        "returned_anchor": 44
+      }
+    }
+  },
+  "paired_counts": {
+    "legacy_development": {
+      "before_to_current": {
+        "improved": 10,
+        "regressed": 2,
+        "unchanged": 37
+      },
+      "current_to_candidate": {
+        "improved": 0,
+        "regressed": 0,
+        "unchanged": 49
+      }
+    },
+    "new_development": {
+      "before_to_current": {
+        "improved": 11,
+        "regressed": 4,
+        "unchanged": 29
+      },
+      "current_to_candidate": {
+        "improved": 0,
+        "regressed": 0,
+        "unchanged": 44
+      }
+    },
+    "frozen_source_comparison": {
+      "before_to_current": {
+        "improved": 9,
+        "regressed": 3,
+        "unchanged": 32
+      },
+      "current_to_candidate": {
+        "improved": 0,
+        "regressed": 0,
+        "unchanged": 44
+      }
+    },
+    "exact_source_integrity": {
+      "before_to_current": {
+        "improved": 12,
+        "regressed": 2,
+        "unchanged": 30
+      },
+      "current_to_candidate": {
+        "improved": 0,
+        "regressed": 0,
+        "unchanged": 44
+      }
+    }
+  },
+  "top3_source_integrity_checks": 603,
+  "top3_missing_sources": 3,
+  "case_count": 202,
+  "revised_evidence": {
+    "ranking_identical_cases": 202,
+    "before_top3_with_verified_sources": 603,
+    "after_top3_with_verified_sources": 606,
+    "before_missing": 3,
+    "after_missing": 0,
+    "top3_slots": 606
+  },
+  "data_manifest": {
+    "version": "source-anchor-proposal-v1",
+    "date": "2026-11-30",
+    "case_count": 88,
+    "development_groups": 22,
+    "frozen_comparison_groups": 22,
+    "split_rule": "SHA256(source-group-v1:ID), first 22 groups development; rest frozen",
+    "group_disjoint": true,
+    "clinical_gold": false,
+    "independent_holdout": false,
+    "authors": "assistant; clinician approval pending",
+    "limitation": "Queries derive from indexed originals. Frozen comparison is engineering evidence, not clinical generalization.",
+    "files": {
+      "source_anchor_cases.private.jsonl": "b536c603f62068683caa1794e9995e81af6869b8695356bf1fbabb5a58b35ff2",
+      "make_cases.py": "e74881fe4020c6664d9d9539a2235196e514b266d65cf45fd6717a1ef79f882c",
+      "병증원문.jsonl": "566a7dadc5795bc5989a6ba4fce03e2e56abd59a8a8a56ba34e60b59856f28b6",
+      "키워드검색항목.jsonl": "8a1e771b66408879138a9450787374fb0d20632d3d545d4b4f9d719b9e277052",
+      "벡터행렬.npy": "25f0796f3db474f97ec3126ccfc3e0b49233307dd9d0e388193eda9346924d1d",
+      "질의입력.jsonl": "8ce4dfc3b255447989b2aeed30b44ff2340535094cddcd058fe58177fa12c965",
+      "판정기준.jsonl": "35d6fe82e2ad6e9edc943a2742e605e7a1596c8d05c1edce038a989eb97ce405"
+    }
+  },
+  "selection_sha256": "5001ad9c8712ea6f42ac75a9b2534d6dba096c70668b0551cf9639e99d5525bb",
+  "limits": [
+    "Non-exhaustive source anchors; Hit@k and anchor MRR only.",
+    "Assistant-proposed queries derive from indexed source and need expert adjudication.",
+    "Legacy 21 unresolved cases excluded, not negative labels.",
+    "No Qwen context extraction, generated explanation or patient treatment evaluation.",
+    "No clinical efficacy or deployment/instance performance conclusion."
+  ],
+  "regression_tests": {
+    "date": "2026-11-30",
+    "branch": "fix/backend-accuracy-20261130",
+    "base": "28518b07f9ababf5f9273d6ec19c0ca22e691b7d",
+    "backend": {
+      "run": 112,
+      "passed": 112,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "syntax_files": 48,
+    "conditions": [
+      "Dedicated loopback PostgreSQL 17.11, schema-only handoff restore + branch migration",
+      "Synthetic records and mocked model/SMTP calls; no production records or actual mail",
+      "No new GPU benchmark or clinical quality claim"
+    ],
+    "python": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+    "packages": {
+      "fastapi": "0.165.0",
+      "pydantic": "2.14.4",
+      "sqlalchemy": "2.1.9",
+      "psycopg": "3.3.9",
+      "numpy": "2.3.5"
+    }
+  },
+  "expert_review_counts": {
+    "cases": 158,
+    "unresolved_legacy": 21,
+    "rank_regressions": 9,
+    "prescriptions_without_description": 179,
+    "diseases_without_linked_prescriptions": 16,
+    "all_new_labels_require_expert_review": true
+  },
+  "reproducibility": {
+    "query_vectors_sha256": "2e94dcf3a573ca1baf038a4f49a3c97e4f76c93cfdac6382e7295267ccb51917",
+    "comparison_runner_sha256": "53301d5029faca6d002a9af6a825bf524a7d36c58b5735753bf125e350906503",
+    "scoring_module_sha256": "411e164ff7368852a5c5ecc10a16dd2f763eb7ea473f0310db0694262ebb5a47",
+    "cli_agrees_with_archived_comparison": true
+  },
+  "team_integration": {
+    "repository": "sanjune2/km-cdss-project",
+    "base_commit": "c4e08c269d4e8a68451069e998bbb078b75f9874",
+    "previous_fix_commit": "02e6cd8a2ce48123398a2a94c3e973498483cfc2",
+    "branch": "fix/backend-accuracy-20261130",
+    "team_baseline_rerun_matches_original": true,
+    "personal_portfolio_changes_included": false
+  }
+}
