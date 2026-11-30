@@ -9,6 +9,7 @@ import Consultation from '../src/pages/Consultation.jsx'
 import App from '../src/App.jsx'
 import ChatWidget from '../src/components/ChatWidget.jsx'
 import '../src/index.css'
+import { installRequestGuards } from '../src/requestGuards.js'
 
 const mode = new URLSearchParams(location.search).get('mode') || 'composer'
 const ingredient = { compositionId: 1, id: 2, name: '가상 약재', amount: null, unit: null,
@@ -88,6 +89,7 @@ window.fetch = async (input, options = {}) => {
   else throw new Error('Unexpected fixture API: ' + method + ' ' + url)
   return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
+installRequestGuards()
 const entry = mode === 'consultation' ? { pathname: '/consultation', state: { source: 'today', patient: { id: 1, caseId: 1, visitId: 1 } } }
   : mode === 'list' || mode === 'desk' ? '/prescriptions' : '/prescription/new'
 createRoot(document.getElementById('root')).render(mode === 'chat' ? React.createElement(ChatWidget)

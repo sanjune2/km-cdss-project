@@ -197,7 +197,7 @@ def complete_json(system, payload, schema, *, cancelled=lambda: False, output_li
     }
 
 
-def chat(system, payload, *, cancelled=lambda: False):
+def chat(system, payload, *, cancelled=lambda: False, use_cache=True):
     if cancelled():
         raise ModelCancelled("설명 모델 호출을 중단했습니다.")
     # Only registered symptom expressions and corporate sources enter this cache.
@@ -208,7 +208,7 @@ def chat(system, payload, *, cancelled=lambda: False):
     key = sha256(json.dumps([PROMPT_VERSION, MODEL_REVISION, os.getenv('KM_CDSS_LLAMA_SERVER_URL'),
                             deployment, system, payload], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with _cache_lock:
-        if key in _completion_cache:
+        if use_cache and key in _completion_cache:
             document = deepcopy(_completion_cache[key])
             _completion_cache.move_to_end(key)
             return document, {'elapsedMs':0, 'cacheHit':True}
@@ -221,7 +221,7 @@ def chat(system, payload, *, cancelled=lambda: False):
     else:
         _, _, references = check_generation(payload['generated'], payload['candidateId'], payload['sources'])
         check_review(document, payload['candidateId'], references)
-    if not cancelled():
+    if use_cache and not cancelled():
         with _cache_lock:
             _completion_cache[key] = deepcopy(document)
             _completion_cache.move_to_end(key)
@@ -337,7 +337,8 @@ def evaluate_explanation(candidate, symptoms, cancelled, trace, verify_deploymen
         if "caution" in candidate:
             facts["registeredCaution"] = candidate["caution"]
         phase, phase_started = "GENERATION_AND_QUOTES", monotonic()
-        generated, trace["generationMetrics"] = chat(GENERATION, facts, cancelled=cancelled)
+        generated, trace["generationMetrics"] = chat(GENERATION, facts, cancelled=cancelled,
+                                                    use_cache=candidate.get('_cacheAllowed', True))
         trace["generation"] = generated
         sentences, _, references = check_generation(generated, candidate["id"], sources)
         checks.append(check_record(phase, target, True, "PASS"))
@@ -345,7 +346,8 @@ def evaluate_explanation(candidate, symptoms, cancelled, trace, verify_deploymen
         if cancelled():
             return state("INCOMPLETE", "중단 요청으로 설명 검토를 종료했습니다."), trace
         phase, phase_started = "SUPPLEMENTARY_REVIEW", monotonic()
-        review, trace["reviewMetrics"] = chat(REVIEW, {**facts, "generated": generated}, cancelled=cancelled)
+        review, trace["reviewMetrics"] = chat(REVIEW, {**facts, "generated": generated}, cancelled=cancelled,
+                                            use_cache=candidate.get('_cacheAllowed', True))
         trace["review"] = review
         check_review(review, candidate["id"], references)
         checks.append(check_record(phase, target, True, "PASS"))

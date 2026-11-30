@@ -141,10 +141,13 @@ def create_staff_router(auth_dependency: Callable):
         expires_at = datetime.now(timezone.utc) + timedelta(days=7)
 
         with engine.begin() as connection:
+            scope = f"invite:{account['CLINIC_UNIQN']}:{email}"
+            lock_id = int.from_bytes(hashlib.sha256(scope.encode()).digest()[:8], 'big', signed=True)
+            connection.execute(text('SELECT pg_advisory_xact_lock(:id)'), {'id': lock_id})
             existing = connection.execute(
                 text("""
                     SELECT 1 FROM "ACCOUNT"
-                    WHERE LOWER("EMAIL") = :email
+                    WHERE LOWER(BTRIM("EMAIL")) = :email
                 """),
                 {"email": email}
             ).first()

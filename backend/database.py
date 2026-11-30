@@ -24,7 +24,7 @@ DATABASE_URL = DATABASE_URL.replace(
 )
 
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, hide_parameters=True)
 
 SessionLocal = sessionmaker(
     autocommit=False,
