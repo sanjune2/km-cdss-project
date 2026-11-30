@@ -185,6 +185,8 @@
 }
 
 .quick-menu-card {
+  display: grid;
+  grid-template-rows: auto 1fr;
   padding: 18px;
   border: 1px solid #e1e7e3;
   border-radius: 14px;
@@ -196,9 +198,8 @@
   margin: 0 0 10px;
 }
 
-.quick-menu-card p {
-  font-size: 13px;
-  color: #66776c;
+.quick-menu-card > :is(button, input) {
+  place-self: center;
 }
 
 .quick-menu-card button {
@@ -218,6 +219,11 @@
 }
 
 @media (min-width: 801px) {
+  .today-quick-menu {
+    align-self: stretch;
+    grid-auto-rows: 1fr;
+  }
+
   .today-page button.summary-card {
     padding-block: 16px;
   }
@@ -236,7 +242,6 @@
   }
 
   .quick-menu-card {
-    align-content: center;
     padding: 22px;
   }
 }

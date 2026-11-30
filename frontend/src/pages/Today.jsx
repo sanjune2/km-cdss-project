@@ -274,17 +274,16 @@ function TodayWorkspace({ currentRole, onOpenChat }) {
   <aside className="today-quick-menu" aria-label="빠른 메뉴">
     <div className="quick-menu-card">
       <h4 className="workspace-section-title"><WorkspaceIcon name="person" />내 프로필</h4>
-      <p>내 계정 정보를 확인합니다.</p>
       <button onClick={() => navigate('/account')}>
         프로필 보기
       </button>
     </div>
 
     <div className="quick-menu-card">
-      <h4 className="workspace-section-title"><WorkspaceIcon name="calendar" tone="blue" />조회 날짜</h4>
-      <p>과거 상담 기록을 조회합니다.</p>
+      <h4 className="workspace-section-title"><WorkspaceIcon name="calendar" tone="blue" />과거상담기록</h4>
       <input
         type="date"
+        aria-label="과거상담기록 조회 날짜"
         onChange={(e) => {
           if (e.target.value) {
             navigate('/patients', {
@@ -299,8 +298,7 @@ function TodayWorkspace({ currentRole, onOpenChat }) {
     </div>
 
     <div className="quick-menu-card">
-      <h4 className="workspace-section-title"><WorkspaceIcon name="chat" />업무 채팅</h4>
-      <p>직원 간 채팅방을 확인합니다.</p>
+      <h4 className="workspace-section-title"><WorkspaceIcon name="chat" />업무 채팅방</h4>
       <button onClick={onOpenChat}>
         채팅방 보기
       </button>
