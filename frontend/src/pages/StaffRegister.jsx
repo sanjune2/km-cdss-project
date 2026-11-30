@@ -1,4 +1,5 @@
 
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
@@ -8,6 +9,7 @@ const roleLabels = {
 }
 
 export default function StaffRegister() {
+  const { notify } = useWorkspaceDialogs()
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
 
@@ -63,17 +65,17 @@ export default function StaffRegister() {
     event.preventDefault()
 
     if (!name.trim()) {
-      alert('이름을 입력해 주세요.')
+      notify('이름을 입력해 주세요.')
       return
     }
 
     if (password.length < 8 || password.length > 128) {
-      alert('비밀번호는 8~128자로 입력해 주세요.')
+      notify('비밀번호는 8~128자로 입력해 주세요.')
       return
     }
 
     if (password !== passwordConfirm) {
-      alert('비밀번호가 일치하지 않습니다.')
+      notify('비밀번호가 일치하지 않습니다.')
       return
     }
 

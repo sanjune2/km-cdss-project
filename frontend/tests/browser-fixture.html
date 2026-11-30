@@ -8,6 +8,7 @@ import Prescriptions from '../src/pages/Prescriptions.jsx'
 import Consultation from '../src/pages/Consultation.jsx'
 import App from '../src/App.jsx'
 import ChatWidget from '../src/components/ChatWidget.jsx'
+import WorkspaceDialogs from '../src/components/WorkspaceDialogs.jsx'
 import '../src/index.css'
 import { installRequestGuards } from '../src/requestGuards.js'
 
@@ -25,9 +26,9 @@ const record = { id: 1, patientId: 1, patientName: '가상 환자', visitId: 1,
 const version = { rxId: 9, versionId: 91, versionNo: 1, caseId: 1, prescriptionId: 10,
   prescriptionSearchId: '101', prescriptionName: '가상 저장 처방', patientName: '가상 환자',
   ingredients: [{ ...ingredient, amount: '9.0', unit: 'L', prescribedAmount: '1.25', prescribedUnit: 'mL' }] }
-window.apiCalls = []; window.submitted = []; window.alerts = []; window.printed = 0
-window.alert = (message) => window.alerts.push(message)
+window.apiCalls = []; window.submitted = []; window.printed = 0
 window.print = () => { window.printed++ }
+let waitingVisitStatus = 'WAITING'
 window.fetch = async (input, options = {}) => {
   const url = String(input); const method = options.method || 'GET'
   window.apiCalls.push({ url, method })
@@ -51,13 +52,18 @@ window.fetch = async (input, options = {}) => {
     senderRole: '한의사', message: `가상 메시지 ${index + 1}` })) }
   else if (url === '/api/consultations?forPrescription=true') data = { records: [record] }
   else if (url === '/api/consultations') data = { records: [record, { ...record, id: 99, status: 'COMPLETED' }] }
+  else if (url === '/api/visits/2/status' && method === 'PATCH' && JSON.parse(options.body).action === 'START') {
+    waitingVisitStatus = 'IN_PROGRESS'
+    data = { record: { id: 2, status: waitingVisitStatus } }
+  }
   else if (url.startsWith('/api/visits')) data = { records: [
     { ...record, status: 'IN_PROGRESS', patientId: 1 },
-    ...(mode.startsWith('workspace-') ? [{ ...record, id: 2, status: 'WAITING', patientName: '가상 대기 환자' }] : []),
+    ...(mode.startsWith('workspace-') ? [{ ...record, id: 2, status: waitingVisitStatus, patientName: '가상 대기 환자' }] : []),
+    ...(mode === 'workspace-director' ? [{ ...record, id: 3, status: 'COMPLETED', patientName: '가상 완료 환자' }] : []),
   ] }
   else if (url === '/api/patients') data = { patients: mode.startsWith('workspace-')
     ? Array.from({ length: 11 }, (_, index) => ({
-      id: index + 1, name: `가상 환자 ${index + 1}`,
+      id: index + 1, name: index === 1 ? '테스트환자' : `가상 환자 ${index + 1}`,
       birthDate: '1999-01-01', phone: `010-1234-000${index}`, address: '가상 주소',
     }))
     : [{ id: 1, name: '가상 환자' }] }
@@ -80,6 +86,7 @@ window.fetch = async (input, options = {}) => {
       versionId: method === 'PATCH' ? 92 : 91, ingredients: JSON.parse(options.body).ingredients } }
   }
   else if (url === '/api/prescriptions/9/versions/91') data = { record: version }
+  else if (url === '/api/prescriptions/9/send' && method === 'PATCH') data = { record: { rxId: 9, versionId: 91 } }
   else if (url === '/api/prescription-deliveries/9') data = { record: {
     sentAt: '2026-11-23T10:00:00+09:00',
     version: { ...version, savedAt: '2026-11-20T11:00:00+09:00' },
@@ -92,10 +99,10 @@ window.fetch = async (input, options = {}) => {
 installRequestGuards()
 const entry = mode === 'consultation' ? { pathname: '/consultation', state: { source: 'today', patient: { id: 1, caseId: 1, visitId: 1 } } }
   : mode === 'list' || mode === 'desk' ? '/prescriptions' : '/prescription/new'
-createRoot(document.getElementById('root')).render(mode === 'chat' ? React.createElement(ChatWidget)
+createRoot(document.getElementById('root')).render(React.createElement(WorkspaceDialogs, null, mode === 'chat' ? React.createElement(ChatWidget)
   : mode.startsWith('workspace-') ? React.createElement(App)
   : React.createElement(MemoryRouter, { initialEntries: [entry] },
   React.createElement(Routes, null,
     React.createElement(Route, { path: '/consultation', element: React.createElement(Consultation) }),
-    React.createElement(Route, { path: '*', element: React.createElement(Prescriptions, { currentRole: mode === 'desk' ? 'desk' : 'doctor' }) }))))
+    React.createElement(Route, { path: '*', element: React.createElement(Prescriptions, { currentRole: mode === 'desk' ? 'desk' : 'doctor' }) })))))
 </script></html>

@@ -1,6 +1,7 @@
 
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import WorkspaceIcon from '../components/WorkspaceIcon'
 import './Today.css'
 
@@ -9,42 +10,86 @@ const statusLabels = {
   REGISTERED: '접수', WAITING: '대기', IN_PROGRESS: '진료 중',
   COMPLETED: '완료', CANCELLED: '접수 취소', INTERRUPTED: '중단',
 }
+const statusTones = { WAITING: 'pending', IN_PROGRESS: 'positive', COMPLETED: 'positive', INTERRUPTED: 'neutral' }
+const summaryFilters = [
+  { status: 'all', label: '전체 접수' },
+  { status: 'WAITING', label: '상담 대기' },
+  { status: 'IN_PROGRESS', label: '진료 중' },
+  { status: 'COMPLETED', label: '완료' },
+]
 
 export default function Today({ currentRole, onOpenChat }) {
+  const { key } = useLocation()
+  return <TodayWorkspace key={key} currentRole={currentRole} onOpenChat={onOpenChat} />
+}
+
+function TodayWorkspace({ currentRole, onOpenChat }) {
+  const { notify, askReason } = useWorkspaceDialogs()
   const navigate = useNavigate()
   const [patients, setPatients] = useState([])
+  const [summaryFilter, setSummaryFilter] = useState('all')
+  const [startedVisit, setStartedVisit] = useState(null)
+  useEffect(() => {
+    if (!startedVisit) return
+    const timer = setTimeout(() => setStartedVisit(null), 1000)
+    return () => clearTimeout(timer)
+  }, [startedVisit])
+  const [visitsLoaded, setVisitsLoaded] = useState(false)
+  const [visitsError, setVisitsError] = useState('')
+  const [retryingVisits, setRetryingVisits] = useState(false)
   const [pendingCancellation, setPendingCancellation] = useState(null)
   const [cancelReason, setCancelReason] = useState('')
   const cancelDialog = useRef(null)
+  const visitsController = useRef(null)
+  const visitsRequest = useRef(0)
+  const appliedVisitsRequest = useRef(0)
 
-  const loadVisits = async ({ signal, quiet = false } = {}) => {
+  const loadVisits = async () => {
+    const signal = visitsController.current?.signal
+    if (!signal || signal.aborted) return
+    const request = ++visitsRequest.current
     try {
-      const response = await fetch('/api/visits?scope=all', { credentials: 'include', signal })
+      const response = await fetch('/api/visits?scope=all&includePreviousActive=true', { credentials: 'include', signal })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error?.message || '접수 현황을 불러오지 못했습니다.')
-      if (!signal?.aborted) setPatients(data.records || [])
+      if (signal.aborted || request < appliedVisitsRequest.current) return
+      appliedVisitsRequest.current = request
+      setPatients(data.records || [])
+      setVisitsLoaded(true)
+      setVisitsError('')
     } catch (error) {
-      if (signal?.aborted || quiet) return
+      if (signal.aborted || request < appliedVisitsRequest.current) return
+      appliedVisitsRequest.current = request
       console.error('접수 현황 조회 오류:', error)
-      alert(error.message)
+      setVisitsError('접수 현황을 불러오지 못했습니다.')
     }
   }
 
   useEffect(() => {
     const controller = new AbortController()
-    loadVisits({ signal: controller.signal })
-    const timer = setInterval(() => {
-      loadVisits({ signal: controller.signal, quiet: true })
-    }, 5000)
+    visitsController.current = controller
+    loadVisits()
+    const timer = setInterval(loadVisits, 5000)
     return () => {
       clearInterval(timer)
       controller.abort()
     }
   }, [])
 
-  const waiting = patients.filter(p => p.status === 'WAITING').length
-  const consulting = patients.filter(p => p.status === 'IN_PROGRESS').length
-  const completed = patients.filter(p => p.status === 'COMPLETED').length
+  const retryVisits = async () => {
+    setRetryingVisits(true)
+    await loadVisits()
+    setRetryingVisits(false)
+  }
+
+  const activePatients = patients.filter(patient => !['COMPLETED', 'CANCELLED'].includes(patient.status))
+  const todayPatients = patients.filter(patient => patient.isToday !== false)
+  const summary = summaryFilters.map(filter => ({
+    ...filter,
+    visits: filter.status === 'all' ? todayPatients : todayPatients.filter(visit => visit.status === filter.status),
+  }))
+  const selectedSummary = summary.find(filter => filter.status === summaryFilter)
+  const displayedPatients = selectedSummary?.visits ?? activePatients
 
   const changeVisitStatus = async (visitId, action, reason = null) => {
     try {
@@ -55,16 +100,20 @@ export default function Today({ currentRole, onOpenChat }) {
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error?.message || '상태 변경에 실패했습니다.')
+      if (action === 'START' && data.record?.status === 'IN_PROGRESS') {
+        setPatients(previous => previous.map(visit => visit.id === visitId ? { ...visit, ...data.record } : visit))
+        setStartedVisit({ id: visitId })
+      }
       await loadVisits()
     } catch (error) {
       console.error('방문 상태 변경 오류:', error)
-      alert(error.message)
+      notify(error.message)
     }
   }
 
   const startConsultation = id => changeVisitStatus(id, 'START')
-  const cancelConsultation = id => {
-    const reason = window.prompt('상담 시작 오처리 정정 사유를 입력하세요. 실제 상담 내용이 저장된 경우에는 정정할 수 없습니다.')
+  const cancelConsultation = async id => {
+    const reason = await askReason('상담 시작 오처리 정정 사유를 입력하세요. 실제 상담 내용이 저장된 경우에는 정정할 수 없습니다.')
     if (reason?.trim()) changeVisitStatus(id, 'CORRECT_START', reason.trim())
   }
   const cancelReception = patient => {
@@ -79,45 +128,49 @@ export default function Today({ currentRole, onOpenChat }) {
     changeVisitStatus(pendingCancellation.id, 'CANCEL', reason)
     cancelDialog.current.close()
   }
-  const resumeConsultation = id => {
-    const reason = window.prompt('진료 재개 사유를 입력해 주세요.')
+  const resumeConsultation = async id => {
+    const reason = await askReason('진료 재개 사유를 입력해 주세요.')
     if (reason?.trim()) changeVisitStatus(id, 'RESUME', reason.trim())
   }
 
 
   return (
     <div className="today-page workspace-page">
+      <div className="today-heading">
+        <h2 className="workspace-title">오늘의 업무</h2>
+        <span className="today-date"><WorkspaceIcon name="calendar" />{new Date().toLocaleDateString('ko-KR', {
+          year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
+        })}</span>
+      </div>
+
+      <div className="today-summary" role="group" aria-label="오늘 접수 상태별 환자 조회">
+        {summary.map(({ status, label, visits }) => (
+          <button key={status} type="button" className="summary-card"
+            aria-pressed={summaryFilter === status} aria-controls="today-patient-list" disabled={!visitsLoaded}
+            onClick={() => setSummaryFilter(current => current === status ? null : status)}>
+            <span>{label}</span>
+            <strong>{visitsLoaded ? `${visits.length}명` : '—'}</strong>
+          </button>
+        ))}
+      </div>
+
       <div className="today-dashboard">
       <div className="today-primary">
-      <div className="today-heading">
-        <h2 className="workspace-title"><WorkspaceIcon name="calendar" />오늘의 업무</h2>
+      <section className="today-section" id="today-patient-list" aria-labelledby="today-patient-heading">
+        <h3 className="workspace-section-title" id="today-patient-heading" aria-live="polite">
+          <WorkspaceIcon name="person" />{selectedSummary ? `오늘의 ${selectedSummary.label} 환자 목록` : '상담 대기·진행 환자 목록'}
+        </h3>
+        {visitsError && (
+          <div className="today-visit-error">
+            <p role="status">{visitsError}{visitsLoaded && ' 마지막으로 조회한 현황을 표시하고 있습니다.'}</p>
+            <button type="button" onClick={retryVisits} disabled={retryingVisits}>
+              {retryingVisits ? '조회 중…' : '다시 조회'}
+            </button>
+          </div>
+        )}
 
-
-      </div>
-
-      <div className="today-summary">
-        <div className="summary-card">
-          <span>전체 접수</span>
-          <strong>{patients.length}명</strong>
-        </div>
-        <div className="summary-card">
-          <span>상담 대기</span>
-          <strong>{waiting}명</strong>
-        </div>
-        <div className="summary-card">
-          <span>진료 중</span>
-          <strong>{consulting}명</strong>
-        </div>
-        <div className="summary-card">
-          <span>완료</span>
-          <strong>{completed}명</strong>
-        </div>
-      </div>
-
-      <section className="today-section">
-        <h3 className="workspace-section-title"><WorkspaceIcon name="person" />상담 대기·진행 환자 목록</h3>
-
-        <table className="patient-table">
+        <div className="workspace-table-scroll">
+        <table className="patient-table workspace-record-table">
           <thead>
             <tr>
               <th>접수 시간</th>
@@ -128,20 +181,25 @@ export default function Today({ currentRole, onOpenChat }) {
             </tr>
           </thead>
           <tbody>
-            {patients
-              .filter((patient) => !['COMPLETED', 'CANCELLED'].includes(patient.status))
-              .map((patient) => (
-              <tr key={patient.id} className={patient.status === 'IN_PROGRESS' ? 'visit-in-progress' : undefined}>
-                <td>{patient.registeredAt ? new Date(patient.registeredAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '-'}</td>
+            {!visitsError && (!visitsLoaded || displayedPatients.length === 0) && (
+              <tr>
+                <td colSpan={5} className="today-visit-empty">
+                  <span role="status">{!visitsLoaded ? '접수 현황을 불러오는 중입니다.'
+                    : selectedSummary ? '해당 상태의 환자가 없습니다.' : '현재 대기·진행 중인 환자가 없습니다.'}</span>
+                </td>
+              </tr>
+            )}
+            {displayedPatients.map((patient) => (
+              <tr key={patient.id} className={patient.status === 'IN_PROGRESS' ? 'visit-in-progress' : undefined}
+                data-just-started={patient.status === 'IN_PROGRESS' && startedVisit?.id === patient.id ? 'true' : undefined}>
+                <td>{patient.registeredAt ? new Date(patient.registeredAt).toLocaleString('ko-KR', {
+                  timeZone: 'Asia/Seoul',
+                  ...(patient.isToday === false ? { month: 'long', day: 'numeric' } : {}),
+                  hour: '2-digit', minute: '2-digit',
+                }) : '-'}</td>
                 <td>{patient.patientName}</td>
                 <td>
-                  <span className={
-                    patient.status === 'WAITING'
-                      ? 'status waiting'
-                      : patient.status === 'IN_PROGRESS'
-                        ? 'status consulting'
-                        : 'status completed'
-                  }>
+                  <span className="workspace-status" data-tone={statusTones[patient.status] || 'neutral'}>
                     {statusLabels[patient.status] || patient.status}
                   </span>
                 </td>
@@ -202,6 +260,7 @@ export default function Today({ currentRole, onOpenChat }) {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section className="today-section">

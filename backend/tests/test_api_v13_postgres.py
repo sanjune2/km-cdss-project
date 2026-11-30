@@ -212,6 +212,19 @@ class ApiV13Postgres(unittest.TestCase):
         self.call("PATCH", "/api/visits/1/status", 409, body=self.visit("CORRECT_START", "reason"))
         self.call("PATCH", "/api/visits/3/status", 409, body=self.visit("RESUME", "reason"))
 
+    def test_previous_active_visit_is_visible_without_allowing_duplicate_reception(self):
+        self.sql("""
+            UPDATE "VISIT"
+            SET "REGISTERED_AT" = CURRENT_TIMESTAMP - interval '2 days'
+            WHERE "VISIT_UNIQN" IN (1, 2, 3)
+        """)
+        current = self.call("GET", "/api/visits", 200, user="desk")["records"]
+        self.assertEqual([(row["id"], row["isToday"]) for row in current], [(4, True)])
+        carried = self.call("GET", "/api/visits?includePreviousActive=true", 200, user="desk")["records"]
+        self.assertEqual([(row["id"], row["status"], row["isToday"]) for row in carried],
+                         [(1, "IN_PROGRESS", False), (4, "WAITING", True)])
+        self.call("POST", "/api/visits", 409, user="desk", body={"patientId": 1})
+
     def test_consultation_reference_conflicts_and_correction(self):
         path = "/api/consultations/1"
         self.call("GET", path, 200, user="peer")

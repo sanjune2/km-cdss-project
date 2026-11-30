@@ -1,0 +1,120 @@
+.prescription-feedback-region {
+  position: fixed;
+  right: clamp(12px, 3vw, 36px);
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 50;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+.prescription-feedback {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid #b9d8c8;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--workspace-green-dark);
+  box-shadow: 0 10px 32px #173c3829;
+  font-weight: 700;
+}
+
+.prescription-feedback-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--workspace-green-soft);
+  color: var(--workspace-green);
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .prescription-feedback { animation: workspace-reveal 150ms var(--workspace-ease) backwards; }
+  .prescription-sent-row > td { animation: prescription-sent-highlight 900ms ease-out; }
+}
+
+@keyframes prescription-sent-highlight {
+  from { background-color: #d6f0e2; }
+  to { background-color: transparent; }
+}
+
+@media print {
+  .prescription-feedback-region { display: none; }
+}
+.prescription-composer { margin-top: 24px; padding-block-start: 18px; border-top: 1px solid var(--workspace-border); }
+.prescription-composer h3, .prescription-ingredients h4 { margin: 0 0 12px; }
+.prescription-metadata { display: grid; gap: 12px; max-width: 760px; }
+.prescription-metadata label, .prescription-ingredient-name { display: grid; gap: 6px; font-weight: 650; }
+.prescription-metadata textarea { min-height: 76px; }
+.prescription-ingredients { margin-top: 22px; }
+.prescription-ingredients-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.prescription-ingredients-heading h4 { margin: 0; }
+.prescription-ingredients-empty { padding: 12px 14px; border-radius: 8px; background: var(--workspace-bg); color: var(--workspace-muted); }
+.prescription-ingredient {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 14px;
+  border: 1px solid var(--workspace-border);
+  border-radius: 12px;
+}
+.prescription-ingredient .ingredient-reference-dose input { background: #f1f4f3; }
+.prescription-ingredient .ingredient-reference-dose input,
+.prescription-ingredient .ingredient-actual-dose input { margin-top: 4px; }
+.prescription-ingredient .ingredient-actual-dose {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eaf6ee;
+}
+.prescription-ingredient > button { margin-top: 24px; }
+.prescription-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--workspace-border);
+}
+@media (max-width: 680px) {
+  .prescription-ingredient { grid-template-columns: minmax(0, 1fr); }
+  .prescription-ingredient > button { justify-self: end; margin-top: 0; }
+}
+
+.workspace-record-table tr[data-recently-saved="true"] { background-color: #e8f4ed; }
+.workspace-record-table tr[data-recently-saved="true"] td:first-child { box-shadow: inset 3px 0 #398367; }
+
+.prescription-history-table {
+  --prescription-action-width: 3rem;
+  --prescription-action-gap: 8px;
+}
+
+.prescription-actions-label {
+  display: inline-block;
+  width: var(--prescription-action-width);
+  text-align: center;
+}
+
+.prescription-actions-label--pair {
+  width: calc(2 * var(--prescription-action-width) + var(--prescription-action-gap));
+}
+
+.prescription-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--prescription-action-gap);
+  white-space: nowrap;
+}
+
+.prescription-row-actions > button {
+  min-width: var(--prescription-action-width);
+}
+
+.workspace-page td .prescription-row-actions > button + button {
+  margin-left: 0;
+}

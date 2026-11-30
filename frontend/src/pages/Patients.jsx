@@ -1,8 +1,66 @@
 
-import { useEffect, useState } from 'react'
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import WorkspaceIcon from '../components/WorkspaceIcon'
+import EmptyTableRow from '../components/EmptyTableRow'
+import ClearableSearch from '../components/ClearableSearch'
 import { formatOriginalDose, formatPrescribedDose } from '../prescriptionUtils'
+
+const historyDateFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+
+const hangulInitials = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'
+const hangulMedials = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ'
+const hangulFinals = 'ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ'
+const compoundJamo = {
+  ㄳ: 'ㄱㅅ', ㄵ: 'ㄴㅈ', ㄶ: 'ㄴㅎ', ㄺ: 'ㄹㄱ', ㄻ: 'ㄹㅁ',
+  ㄼ: 'ㄹㅂ', ㄽ: 'ㄹㅅ', ㄾ: 'ㄹㅌ', ㄿ: 'ㄹㅍ', ㅀ: 'ㄹㅎ', ㅄ: 'ㅂㅅ',
+  ㅘ: 'ㅗㅏ', ㅙ: 'ㅗㅐ', ㅚ: 'ㅗㅣ', ㅝ: 'ㅜㅓ', ㅞ: 'ㅜㅔ', ㅟ: 'ㅜㅣ', ㅢ: 'ㅡㅣ',
+}
+const hangulFirstSyllable = '가'.charCodeAt(0)
+const syllablesPerInitial = 21 * 28
+
+function decomposeForSearch(text) {
+  return Array.from(text.normalize('NFD'), character => {
+    const code = character.charCodeAt(0)
+    const jamo = hangulInitials[code - 0x1100] ?? hangulMedials[code - 0x1161]
+      ?? hangulFinals[code - 0x11a8] ?? character
+    return compoundJamo[jamo] ?? jamo
+  }).join('')
+}
+
+function matchesComposingName(name, queryJamo) {
+  // Match from a character boundary so an initial search cannot start on a final consonant.
+  const parts = Array.from(name, decomposeForSearch)
+  const fullName = parts.join('')
+  let offset = 0
+  for (const part of parts) {
+    if (fullName.startsWith(queryJamo, offset)) return true
+    offset += part.length
+  }
+  return false
+}
+
+function patientNamePattern(keyword) {
+  const pattern = Array.from(keyword.normalize('NFC'), character => {
+    const jamo = character.charCodeAt(0) - 0x1100
+    const initial = jamo >= 0 && jamo < hangulInitials.length
+      ? jamo : hangulInitials.indexOf(character)
+    if (initial === -1) return character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const first = hangulFirstSyllable + initial * syllablesPerInitial
+    const last = first + syllablesPerInitial - 1
+    return `[${hangulInitials[initial]}${String.fromCharCode(first)}-${String.fromCharCode(last)}]`
+  }).join('')
+  return new RegExp(pattern, 'u')
+}
+
+function historyDay(timestamp) {
+  const date = new Date(timestamp ?? '')
+  return Number.isNaN(date.getTime()) ? '' : historyDateFormatter.format(date)
+}
+
 export default function Patients({ currentRole }) {
   const { key, state } = useLocation()
 
@@ -10,12 +68,14 @@ export default function Patients({ currentRole }) {
 }
 
 function PatientManagement({ currentRole, navigationState }) {
+  const { notify } = useWorkspaceDialogs()
   const [selectedMenu, setSelectedMenu] = useState(
     ['search', 'register', 'history'].includes(navigationState?.view) ? navigationState.view : null
   )
   const [searchKeyword, setSearchKeyword] = useState('')
   const [patientPage, setPatientPage] = useState(1)
   const [patients, setPatients] = useState([])
+  const [patientsLoading, setPatientsLoading] = useState(true)
   const [patientLoadError, setPatientLoadError] = useState('')
   const [editPatient, setEditPatient] = useState(null)
   const [detailPatient, setDetailPatient] = useState(null)
@@ -36,6 +96,8 @@ useEffect(() => {
       if (active) setPatients(data.patients || [])
     } catch (error) {
       if (active) setPatientLoadError(error.message)
+    } finally {
+      if (active) setPatientsLoading(false)
     }
   }
 
@@ -46,14 +108,17 @@ useEffect(() => {
 
   const [consultationRecords, setConsultationRecords] = useState([])
   const [prescriptionRecords, setPrescriptionRecords] = useState([])
-  const [historyDate, setHistoryDate] = useState(
-    () => navigationState?.date || new Date().toLocaleDateString('en-CA')
-  )
+  const [historyRange, setHistoryRange] = useState(() => {
+    const date = navigationState?.date || historyDay(new Date())
+    return { start: date, end: date }
+  })
   const [selectedRecord, setSelectedRecord] = useState(null)
   const [selectedPrescription, setSelectedPrescription] = useState(null)
   const [prescriptionDetail, setPrescriptionDetail] = useState(null)
   const [prescriptionDetailError, setPrescriptionDetailError] = useState('')
+  const prescriptionDetailRequest = useRef(null)
   const [historyError, setHistoryError] = useState('')
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [detailTab, setDetailTab] = useState('consultation')
 
 
@@ -92,21 +157,26 @@ useEffect(() => {
         visitId = await createReception(patientId)
       } catch (error) {
         if (error.status !== 409) throw error
-        const response = await fetch('/api/visits?scope=all', { credentials: 'include' })
+        const response = await fetch('/api/visits?scope=all&includePreviousActive=true', { credentials: 'include' })
         const data = await response.json()
         if (!response.ok) {
           throw new Error(data.error?.message || '접수 현황을 불러오지 못했습니다.')
         }
-        const reception = data.records.find(
-          (record) => record.patientId === patientId && record.status === 'REGISTERED'
-        )
+        const activeVisits = data.records.filter((record) => record.patientId === patientId)
+        const ongoing = activeVisits.find(record => ['WAITING', 'IN_PROGRESS'].includes(record.status))
+        if (ongoing) {
+          const date = new Date(ongoing.registeredAt).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })
+          const status = ongoing.status === 'WAITING' ? '상담 대기' : '진료 중'
+          throw new Error(`${date} 접수한 방문이 ${status} 상태입니다. 오늘의 업무에서 기존 방문을 확인해 주세요.`)
+        }
+        const reception = activeVisits.find(record => record.status === 'REGISTERED')
         if (!reception) throw error
         visitId = reception.id
       }
       await registerWaitingVisit(visitId)
-      alert('상담 대기 등록이 완료되었습니다.')
+      notify('상담 대기 등록이 완료되었습니다.')
     } catch (error) {
-      alert(error.message)
+      notify(error.message)
     } finally {
       setPendingWaitingPatientId(null)
     }
@@ -117,10 +187,10 @@ useEffect(() => {
 
     try {
       await createReception(detailPatient.id)
-      alert('접수가 완료되었습니다. 오늘의 업무에서 대기 등록을 진행할 수 있습니다.')
+      notify('접수가 완료되었습니다. 오늘의 업무에서 대기 등록을 진행할 수 있습니다.')
       setDetailPatient(null)
     } catch (error) {
-      alert(error.message)
+      notify(error.message)
     }
   }
 
@@ -145,22 +215,22 @@ const handleEditChange = (e) => {
 
 const saveEditedPatient = async () => {
   if (!editPatient.name.trim()) {
-    alert('성명을 입력해 주세요.')
+    notify('성명을 입력해 주세요.')
     return
   }
 
   if (!editPatient.birthDate) {
-    alert('생년월일을 입력해 주세요.')
+    notify('생년월일을 입력해 주세요.')
     return
   }
 
   if (!editPatient.phone.trim()) {
-    alert('연락처를 입력해 주세요.')
+    notify('연락처를 입력해 주세요.')
     return
   }
 
   if (!editPatient.address.trim()) {
-    alert('주소를 입력해 주세요.')
+    notify('주소를 입력해 주세요.')
     return
   }
 
@@ -188,7 +258,7 @@ const saveEditedPatient = async () => {
     const data = await response.json()
 
     if (!response.ok) {
-      alert(data.detail || '환자 정보 수정에 실패했습니다.')
+      notify(data.detail || '환자 정보 수정에 실패했습니다.')
       return
     }
 
@@ -199,10 +269,10 @@ const saveEditedPatient = async () => {
     )
 
     setEditPatient(null)
-    alert('환자 정보가 수정되었습니다.')
+    notify('환자 정보가 수정되었습니다.')
   } catch (error) {
     console.error('환자 정보 수정 오류:', error)
-    alert('서버 연결에 실패했습니다.')
+    notify('서버 연결에 실패했습니다.')
   }
 }
 
@@ -217,22 +287,22 @@ const handleInputChange = (e) => {
 
 const validatePatient = async (registerWaiting = false) => {
   if (!patientForm.name.trim()) {
-    alert('성명을 입력해 주세요.')
+    notify('성명을 입력해 주세요.')
     return
   }
 
   if (!patientForm.birthDate) {
-    alert('생년월일을 입력해 주세요.')
+    notify('생년월일을 입력해 주세요.')
     return
   }
 
   if (!patientForm.phone.trim()) {
-    alert('연락처를 입력해 주세요.')
+    notify('연락처를 입력해 주세요.')
     return
   }
 
   if (!patientForm.address.trim()) {
-    alert('주소를 입력해 주세요.')
+    notify('주소를 입력해 주세요.')
     return
   }
 
@@ -249,7 +319,7 @@ const validatePatient = async (registerWaiting = false) => {
     const data = await response.json()
 
     if (!response.ok) {
-      alert(data.error?.message || '환자 등록에 실패했습니다.')
+      notify(data.error?.message || '환자 등록에 실패했습니다.')
       return
     }
 
@@ -261,7 +331,7 @@ const validatePatient = async (registerWaiting = false) => {
         visitId = await createReception(data.patient.id)
         await registerWaitingVisit(visitId)
       } catch (error) {
-        alert(`${visitId ? '환자 정보와 접수는 저장됐습니다.' : '환자 정보는 저장됐습니다.'}\n${error.message}`)
+        notify(`${visitId ? '환자 정보와 접수는 저장됐습니다.' : '환자 정보는 저장됐습니다.'}\n${error.message}`)
         setSelectedMenu('search')
         return
       }
@@ -278,11 +348,11 @@ const validatePatient = async (registerWaiting = false) => {
       guardianPhone: '',
     })
 
-    alert(registerWaiting ? '환자 등록 및 상담대기등록이 완료되었습니다.' : '환자 등록이 완료되었습니다.')
+    notify(registerWaiting ? '환자 등록 및 상담대기등록이 완료되었습니다.' : '환자 등록이 완료되었습니다.')
     setSelectedMenu('search')
   } catch (error) {
     console.error('환자 등록 오류:', error)
-    alert('서버 연결에 실패했습니다.')
+    notify('서버 연결에 실패했습니다.')
   }
 }
 
@@ -291,6 +361,7 @@ const validatePatient = async (registerWaiting = false) => {
     if (selectedMenu !== 'history') return
     let active = true
     const loadHistory = async () => {
+      setHistoryLoading(true)
       setHistoryError('')
       setConsultationRecords([])
       setPrescriptionRecords([])
@@ -330,6 +401,8 @@ const validatePatient = async (registerWaiting = false) => {
       } catch (error) {
         console.error('과거상담 기록 조회 오류:', error)
         if (active) setHistoryError(error.message || '기록을 불러오지 못했습니다.')
+      } finally {
+        if (active) setHistoryLoading(false)
       }
     }
     loadHistory()
@@ -345,11 +418,19 @@ const validatePatient = async (registerWaiting = false) => {
       setDetailTab('consultation')
     } catch (error) {
       console.error(error)
-      alert(error.message)
+      notify(error.message)
     }
   }
 
+  const closePrescriptionDetail = () => {
+    prescriptionDetailRequest.current?.abort()
+    setSelectedPrescription(null)
+  }
+
   const openPrescriptionDetail = async (record) => {
+    prescriptionDetailRequest.current?.abort()
+    const request = new AbortController()
+    prescriptionDetailRequest.current = request
     setSelectedPrescription(record)
     setPrescriptionDetail(null)
     setPrescriptionDetailError('')
@@ -357,27 +438,37 @@ const validatePatient = async (registerWaiting = false) => {
       const url = currentRole === 'desk'
         ? `/api/prescription-deliveries/${record.id}`
         : `/api/prescriptions/${record.id}/versions/${record.currentVersionId}`
-      const response = await fetch(url, { credentials: 'include' })
+      const response = await fetch(url, { credentials: 'include', signal: request.signal })
       if (!response.ok) throw new Error('처방전 상세정보를 불러오지 못했습니다.')
       const data = await response.json()
+      if (request.signal.aborted) return
       setPrescriptionDetail(currentRole === 'desk' ? data.record?.version : data.record)
     } catch (error) {
+      if (request.signal.aborted) return
       console.error(error)
       setPrescriptionDetailError(error.message)
     }
   }
 
-  const filteredConsultations = consultationRecords.filter(
-    (record) => record.createdAt?.slice(0, 10) === historyDate
-  )
+  const { start, end } = historyRange
+  const rangeError = !start || !end
+    ? '시작일과 종료일을 모두 선택해 주세요.'
+    : start > end ? '종료일은 시작일과 같거나 이후여야 합니다.' : ''
+  const inHistoryRange = timestamp => {
+    const day = historyDay(timestamp)
+    return !rangeError && day >= start && day <= end
+  }
+  const filteredConsultations = consultationRecords.filter(record => inHistoryRange(record.createdAt))
 
-  const filteredPrescriptions = prescriptionRecords.filter(
-    (record) => (record.sentAt || record.createdAt)?.slice(0, 10) === historyDate
-  )
+  const filteredPrescriptions = prescriptionRecords.filter(record => inHistoryRange(record.sentAt || record.createdAt))
   const keyword = searchKeyword.trim()
-  const matchingPatients = patients.filter((patient) =>
-    patient.name.includes(keyword) || patient.phone?.includes(keyword)
-  )
+  const namePattern = patientNamePattern(keyword)
+  const queryJamo = /[ㄱ-ㅣ가-힣ᄀ-ᇿ]/u.test(keyword) ? decomposeForSearch(keyword) : ''
+  const matchingPatients = patients.filter((patient) => {
+    const name = patient.name.normalize('NFC')
+    return namePattern.test(name) || patient.phone?.includes(keyword)
+      || (queryJamo && matchesComposingName(name, queryJamo))
+  })
   const pageSize = 10
   const pageCount = Math.max(1, Math.ceil(matchingPatients.length / pageSize))
   const currentPage = Math.min(patientPage, pageCount)
@@ -385,7 +476,11 @@ const validatePatient = async (registerWaiting = false) => {
 
   return (
     <div className="workspace-page">
-      {!selectedMenu && <h2 className="workspace-title"><WorkspaceIcon name="person" />환자 관리</h2>}
+      {!selectedMenu && (
+        <header className="workspace-title-banner">
+          <h2 className="workspace-title"><WorkspaceIcon name="person" />환자 관리</h2>
+        </header>
+      )}
 
       {!selectedMenu && (
         <div className="patient-menu-grid">
@@ -432,23 +527,22 @@ const validatePatient = async (registerWaiting = false) => {
           </button>
 
           {selectedMenu === 'search' && (
-            <div className="workspace-panel">
+            <div className="workspace-panel workspace-reveal">
               <h2 className="workspace-title"><WorkspaceIcon name="search" />환자 검색 및 정보 조회·수정</h2>
               {patientLoadError && <p role="alert">{patientLoadError}</p>}
 
               <div className="patient-search">
                 <label htmlFor="patient-search">환자 검색</label>
-                <input
+                <ClearableSearch
                   id="patient-search"
-                  type="text"
                   value={searchKeyword}
-                  onChange={(e) => { setSearchKeyword(e.target.value); setPatientPage(1) }}
-                  placeholder="환자 이름 또는 연락처"
+                  onChange={(value) => { setSearchKeyword(value); setPatientPage(1) }}
+                  placeholder="환자 이름·초성 또는 연락처"
                 />
               </div>
-              <p>전체 환자 <strong>{matchingPatients.length}명</strong></p>
+              <p>{keyword ? '검색 결과' : '전체 환자'} <strong>{patientsLoading ? '조회 중…' : `${matchingPatients.length}명`}</strong></p>
               <div className="workspace-table-scroll">
-              <table>
+              <table className="workspace-record-table">
                 <thead>
                   <tr>
                     <th>성명</th>
@@ -491,10 +585,14 @@ const validatePatient = async (registerWaiting = false) => {
                         </td>
                       </tr>
                     ))}
+                  {!patientsLoading && !patientLoadError && matchingPatients.length === 0 && (
+                    <EmptyTableRow columns={5} icon="search">
+                      {keyword ? '검색 결과가 없습니다.' : '등록된 환자가 없습니다.'}
+                    </EmptyTableRow>
+                  )}
                 </tbody>
               </table>
               </div>
-              {matchingPatients.length === 0 && !patientLoadError && <p>검색 결과가 없습니다.</p>}
               {pageCount > 1 && (
                 <nav className="workspace-pagination" aria-label="환자 목록 페이지">
                   <button type="button" disabled={currentPage === 1} onClick={() => setPatientPage(currentPage - 1)}>이전</button>
@@ -506,7 +604,7 @@ const validatePatient = async (registerWaiting = false) => {
           )}
 
           {selectedMenu === 'register' && (
-            <div className="workspace-panel">
+            <div className="workspace-panel workspace-reveal">
               <h2 className="workspace-title"><WorkspaceIcon name="plus" />신규 환자 등록</h2>
 
               <div className="workspace-form-grid">
@@ -604,44 +702,56 @@ const validatePatient = async (registerWaiting = false) => {
 
 
           {selectedMenu === 'history' && (
-            <div className="workspace-panel">
+            <div className="workspace-panel workspace-reveal">
               <h3>
                 {currentRole === 'desk' ? '과거 처방전 기록확인' : '과거상담 기록확인'}
               </h3>
 
-              <label>
-                조회 날짜:{' '}
-                <input
-                  type="date"
-                  value={historyDate}
-                  onChange={(e) => setHistoryDate(e.target.value)}
-                />
-              </label>
+              <div className="workspace-history-range" role="group" aria-label="조회 기간">
+                <label>
+                  시작일
+                  <input type="date" value={start} onChange={(e) => setHistoryRange({ start: e.target.value, end })} />
+                </label>
+                <label>
+                  종료일
+                  <input type="date" value={end} onChange={(e) => setHistoryRange({ start, end: e.target.value })} />
+                </label>
+                {!rangeError && !historyError && (
+                  <output className="workspace-history-count" aria-live="polite">
+                    {historyLoading ? '조회 중…' : currentRole === 'desk'
+                      ? `처방전 ${filteredPrescriptions.length}건`
+                      : `상담 기록 ${filteredConsultations.length}건`}
+                  </output>
+                )}
+              </div>
+              {rangeError && <p role="status">{rangeError}</p>}
               {currentRole === 'desk' && (
                 <div style={{ marginTop: '20px' }}>
                   <h4>처방전 목록</h4>
 
-                  <table style={{ width: '100%' }}>
+                  <div className="workspace-table-scroll">
+                  <table className="workspace-record-table">
                     <thead>
                       <tr>
                         <th>작성 날짜</th>
                         <th>환자명</th>
                         <th>처방명</th>
                         <th>상태</th>
-                        <th>작업</th>
+                        <th><span className="workspace-detail-action">작업</span></th>
                       </tr>
                     </thead>
 
                     <tbody>
                       {filteredPrescriptions.map((record) => (
                         <tr key={record.id}>
-                          <td>{(record.sentAt || record.createdAt)?.slice(0, 10)}</td>
+                          <td>{historyDay(record.sentAt || record.createdAt)}</td>
                           <td>{record.patientName}</td>
                           <td>{record.prescriptionName}</td>
                           <td>전달 완료</td>
                           <td>
                             <button
                               type="button"
+                              className="workspace-detail-action"
                               onClick={() => openPrescriptionDetail(record)}
                             >
                               상세보기
@@ -649,12 +759,12 @@ const validatePatient = async (registerWaiting = false) => {
                           </td>
                         </tr>
                       ))}
+                      {!historyLoading && !rangeError && !historyError && filteredPrescriptions.length === 0 && (
+                        <EmptyTableRow columns={5}>선택한 기간의 처방전이 없습니다.</EmptyTableRow>
+                      )}
                     </tbody>
                   </table>
-
-                  {filteredPrescriptions.length === 0 && (
-                    <p>선택한 날짜의 처방전이 없습니다.</p>
-                  )}
+                  </div>
                 </div>
               )}
 
@@ -663,25 +773,27 @@ const validatePatient = async (registerWaiting = false) => {
               )}
 
               {currentRole !== 'desk' && (
-              <table style={{ width: '100%', marginTop: '20px' }}>
+              <div className="workspace-table-scroll workspace-history-results">
+              <table className="workspace-record-table">
                 <thead>
                   <tr>
                     <th>상담 날짜</th>
                     <th>환자명</th>
                     <th>증상</th>
-                    <th>작업</th>
+                    <th><span className="workspace-detail-action">작업</span></th>
                   </tr>
                 </thead>
 
                 <tbody>
-                  {currentRole !== 'desk' && filteredConsultations.map((record) => (
+                  {filteredConsultations.map((record) => (
                     <tr key={record.id}>
-                      <td>{record.createdAt?.slice(0, 10)}</td>
+                      <td>{historyDay(record.createdAt)}</td>
                       <td>{record.patientName}</td>
                       <td>{record.symptoms}</td>
                       <td>
                         <button
                           type="button"
+                          className="workspace-detail-action"
                           onClick={() => openConsultationDetail(record)}
                         >
                           상세보기
@@ -689,18 +801,16 @@ const validatePatient = async (registerWaiting = false) => {
                       </td>
                     </tr>
                   ))}
+                  {!historyLoading && !rangeError && !historyError && filteredConsultations.length === 0 && (
+                    <EmptyTableRow columns={4}>선택한 기간의 상담 기록이 없습니다.</EmptyTableRow>
+                  )}
                 </tbody>
               </table>
-                  )}
-
-              {currentRole !== 'desk' &&
-                filteredConsultations.length === 0 &&
-                !historyError && (
-                  <p>선택한 날짜의 상담 기록이 없습니다.</p>
-                )}
+              </div>
+              )}
 
               {currentRole === 'desk' && selectedPrescription && (
-                <div
+                <div className="workspace-modal-overlay"
                   style={{
                     position: 'fixed',
                     inset: 0,
@@ -757,7 +867,7 @@ const validatePatient = async (registerWaiting = false) => {
 
                     <button
                       type="button"
-                      onClick={() => setSelectedPrescription(null)}
+                      onClick={closePrescriptionDetail}
                       style={{ marginTop: '20px' }}
                     >
                       닫기
@@ -767,7 +877,7 @@ const validatePatient = async (registerWaiting = false) => {
               )}
 
               {selectedRecord && currentRole !== 'desk' && (
-                <div
+                <div className="workspace-modal-overlay"
                   style={{
                     position: 'fixed',
                     inset: 0,
@@ -828,7 +938,7 @@ const validatePatient = async (registerWaiting = false) => {
                     </div>
 
                     {detailTab === 'consultation' && (
-                      <div>
+                      <div className="workspace-reveal">
                         <p>환자명: {selectedRecord.patientName}</p>
                         <p>상담 날짜: {selectedRecord.createdAt?.slice(0, 10)}</p>
                         <p>증상: {selectedRecord.symptoms || '-'}</p>
@@ -845,7 +955,7 @@ const validatePatient = async (registerWaiting = false) => {
 
 
                     {detailTab === 'prescription' && (
-                      <div>
+                      <div className="workspace-reveal">
                         <h4>연결된 처방전</h4>
                         {prescriptionRecords
                           .filter((prescription) => Number(prescription.caseId) === Number(selectedRecord.id))
@@ -854,9 +964,17 @@ const validatePatient = async (registerWaiting = false) => {
                               <p>처방명: {prescription.prescriptionName || '-'}</p>
                               <p>작성 날짜: {prescription.createdAt?.slice(0, 10)}</p>
                               <p>전달 여부: {prescription.lastDeliveredAt ? '전달 이력 있음' : '미전달'}</p>
-                              <button type="button" onClick={() => openPrescriptionDetail(prescription)}>처방 상세보기</button>
+                              <button
+                                type="button"
+                                aria-expanded={selectedPrescription?.id === prescription.id}
+                                onClick={() => selectedPrescription?.id === prescription.id
+                                  ? closePrescriptionDetail()
+                                  : openPrescriptionDetail(prescription)}
+                              >
+                                {selectedPrescription?.id === prescription.id ? '처방 상세 접기' : '처방 상세보기'}
+                              </button>
                               {selectedPrescription?.id === prescription.id && (
-                                <div>
+                                <div className="workspace-reveal">
                                   {prescriptionDetailError && <p role="alert">{prescriptionDetailError}</p>}
                                   {prescriptionDetail ? (
                                     <div>
@@ -882,6 +1000,7 @@ const validatePatient = async (registerWaiting = false) => {
                     <button
                       type="button"
                       onClick={() => {
+                        closePrescriptionDetail()
                         setSelectedRecord(null)
                         setDetailTab('consultation')
                       }}
@@ -898,7 +1017,7 @@ const validatePatient = async (registerWaiting = false) => {
 
 
           {detailPatient && (
-            <div
+            <div className="workspace-modal-overlay"
               style={{
                 position: 'fixed',
                 inset: 0,
@@ -952,7 +1071,7 @@ const validatePatient = async (registerWaiting = false) => {
           )}
 
           {editPatient && (
-            <div
+            <div className="workspace-modal-overlay"
               style={{
                 position: 'fixed',
                 inset: 0,

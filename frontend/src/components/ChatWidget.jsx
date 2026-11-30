@@ -1,3 +1,4 @@
+import { useWorkspaceDialogs } from './WorkspaceDialogs'
 import { Fragment, useEffect, useRef, useState } from 'react'
 
 const timeZone = 'Asia/Seoul'
@@ -12,6 +13,7 @@ const messageTime = new Intl.DateTimeFormat('ko-KR', {
 })
 
 export default function ChatWidget({ onClose }) {
+  const { notify } = useWorkspaceDialogs()
   const [message, setMessage] = useState('')
   const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(true)
@@ -126,7 +128,7 @@ export default function ChatWidget({ onClose }) {
   if (!text || sending) return
 
   if (text.length > 2000) {
-    alert('메시지는 2000자 이하로 입력해 주세요.')
+    notify('메시지는 2000자 이하로 입력해 주세요.')
     return
   }
 
@@ -151,7 +153,7 @@ export default function ChatWidget({ onClose }) {
     setMessages((prev) => [...prev, data.chatMessage])
     setMessage('')
   } catch (err) {
-    alert(err.message)
+    notify(err.message)
       } finally {
         setSending(false)
       }

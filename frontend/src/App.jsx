@@ -1,3 +1,4 @@
+import { useWorkspaceDialogs } from './components/WorkspaceDialogs'
 import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import Today from './pages/Today'
@@ -30,9 +31,13 @@ const getRole = (account) =>
 function MainNavigation({ account, currentRole, logout, onOpenChat, serverStatus }) {
   const [hovered, setHovered] = useState(null)
   const [pinned, setPinned] = useState(null)
+  const [allOpen, setAllOpen] = useState(false)
   const nav = useRef(null)
+  const header = useRef(null)
+  const allToggle = useRef(null)
   const location = useLocation()
   const isDesk = currentRole === 'desk'
+  const visibleMenus = menus.filter(menu => roleMenus[currentRole].includes(menu.path))
   const submenus = {
     '/today': [{ name: '접수·대기·진행 환자', to: '/today' }],
     '/patients': [
@@ -58,14 +63,27 @@ function MainNavigation({ account, currentRole, logout, onOpenChat, serverStatus
         setPinned(null)
         setHovered(null)
       }
+      if (!header.current?.contains(event.target)) setAllOpen(false)
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [])
 
-  const close = () => { setPinned(null); setHovered(null) }
+  const closeSubmenus = () => { setPinned(null); setHovered(null) }
+  const close = () => { closeSubmenus(); setAllOpen(false) }
+  const renderItems = path => submenus[path].map(item => item.action
+    ? <button key={item.name} type="button" onClick={() => { close(); item.action() }}>{item.name}</button>
+    : <Link key={item.name} to={item.to} state={item.view ? { view: item.view } : undefined}
+        onClick={close}>{item.name}</Link>)
   return (
-    <header className="workspace-header">
+    <header ref={header} className="workspace-header"
+      onKeyDown={(event) => {
+        if (allOpen && event.key === 'Escape') {
+          event.preventDefault()
+          close()
+          allToggle.current?.focus()
+        }
+      }}>
       <NavLink to="/today" className="workspace-brand" onClick={close}>
         <span className="workspace-brand-mark" aria-hidden="true">한</span>
         <span>한의결</span>
@@ -77,8 +95,8 @@ function MainNavigation({ account, currentRole, logout, onOpenChat, serverStatus
             close()
           }
         }}>
-        {menus.filter(menu => roleMenus[currentRole].includes(menu.path)).map(({ name, path }) => {
-          const isOpen = (pinned ?? hovered) === path
+        {visibleMenus.map(({ name, path }) => {
+          const isOpen = !allOpen && (pinned ?? hovered) === path
           const active = location.pathname === path ||
             (path === '/prescriptions' && location.pathname === '/prescription/new') ||
             (path === '/account' && location.pathname === '/staff')
@@ -89,22 +107,39 @@ function MainNavigation({ account, currentRole, logout, onOpenChat, serverStatus
               <NavLink to={path} onClick={close}>{name}</NavLink>
               <button type="button" className="workspace-nav-toggle" aria-label={`${name} 하위 메뉴`}
                 aria-expanded={isOpen} aria-controls={submenuId}
-                onClick={() => { setPinned(pinned === path ? null : path); setHovered(null) }}>⌄</button>
-              <div className="workspace-submenu" id={submenuId} hidden={!isOpen}>
-                {submenus[path].map(item => item.action
-                  ? <button key={item.name} type="button" onClick={() => { close(); item.action() }}>{item.name}</button>
-                  : <Link key={item.name} to={item.to} state={item.view ? { view: item.view } : undefined}
-                      onClick={close}>{item.name}</Link>)}
+                onClick={() => { setAllOpen(false); setPinned(pinned === path ? null : path); setHovered(null) }}>
+                <span aria-hidden="true" className="workspace-chevron" />
+              </button>
+              <div className="workspace-submenu" id={submenuId} hidden={!isOpen} inert={!isOpen}>
+                {renderItems(path)}
               </div>
             </div>
           )
         })}
+        <button ref={allToggle} type="button" className="workspace-all-toggle"
+          aria-label={allOpen ? '전체 메뉴 닫기' : '전체 메뉴 열기'}
+          aria-expanded={allOpen} aria-controls="workspace-all-menu"
+          onClick={() => { closeSubmenus(); setAllOpen(open => !open) }}>
+          <span className="workspace-hamburger" aria-hidden="true">
+            <span /><span /><span />
+          </span>
+        </button>
       </nav>
       <div className="workspace-session">
-        <span className="server-status">서버 {serverStatus}</span>
+        <span className="server-status" data-state={serverStatus}>서버 {serverStatus}</span>
         {account?.name && <span className="workspace-user">{account.name}</span>}
         <button type="button" onClick={logout}>로그아웃</button>
       </div>
+      <nav id="workspace-all-menu" className="workspace-all-menu" aria-label="전체 메뉴" hidden={!allOpen}>
+        <div className="workspace-all-grid">
+          {visibleMenus.map(({ name, path }) => (
+            <section key={path} className="workspace-all-group">
+              <h2><NavLink to={path} onClick={close}>{name}</NavLink></h2>
+              {renderItems(path)}
+            </section>
+          ))}
+        </div>
+      </nav>
     </header>
   )
 }
@@ -134,20 +169,25 @@ function Login({ onLogin }) {
     }
   }
   return (
-    <div style={{ maxWidth: 420, margin: '80px auto', padding: 30, background: 'white', borderRadius: 12 }}>
-      <h1>한의결 로그인</h1>
-      <p>등록된 직원 계정으로 로그인해 주세요.</p>
-      <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
-        <label>이메일<input type="email" required value={email} onChange={e => setEmail(e.target.value)} style={{ display:'block', width:'100%', padding:10 }}/></label>
-        <label>비밀번호<input type="password" required value={password} onChange={e => setPassword(e.target.value)} style={{ display:'block', width:'100%', padding:10 }}/></label>
-        {error && <p role="alert" style={{color:'crimson'}}>{error}</p>}
+    <section className="login-shell" aria-labelledby="login-title">
+      <div className="login-intro">
+        <span className="workspace-brand-mark" aria-hidden="true">한</span>
+        <p className="login-wordmark">한의결</p>
+        <p>환자 접수부터 처방전 전달까지</p>
+      </div>
+      <form className="login-form" onSubmit={submit}>
+        <h1 id="login-title">직원 로그인</h1>
+        <label>이메일<input type="email" autoComplete="username" placeholder="이메일을 입력하세요." required value={email} onChange={e => setEmail(e.target.value)} /></label>
+        <label>비밀번호<input type="password" autoComplete="current-password" placeholder="비밀번호를 입력하세요." required value={password} onChange={e => setPassword(e.target.value)} /></label>
+        {error && <p className="login-error" role="alert">{error}</p>}
         <button type="submit" disabled={submitting}>{submitting ? '로그인 중...' : '로그인'}</button>
       </form>
-    </div>
+    </section>
   )
 }
 
 export default function App() {
+  const { notify } = useWorkspaceDialogs()
   const [serverStatus, setServerStatus] = useState('확인 중')
   const [account, setAccount] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -168,7 +208,7 @@ export default function App() {
   if (chatWindow) {
     chatWindow.focus()
   } else {
-    alert('채팅창이 차단되었습니다. 브라우저의 팝업 허용 설정을 확인해 주세요.')
+    notify('채팅창이 차단되었습니다. 브라우저의 팝업 허용 설정을 확인해 주세요.')
   }
 }
 
@@ -192,7 +232,7 @@ export default function App() {
       if (!response.ok) throw new Error('로그아웃 실패')
       setAccount(null)
     } catch (err) {
-      alert(err.message)
+      notify(err.message)
     }
   }
   return (
@@ -204,8 +244,8 @@ export default function App() {
         <div className="main-layout">
           {currentRole ? <MainNavigation account={account} currentRole={currentRole} logout={logout}
             onOpenChat={openChatWindow} serverStatus={serverStatus} /> : <header className="topbar">
-            <span>한의결 관리 시스템</span>
-            <span className="server-status">FastAPI: {serverStatus}</span>
+            <span className="workspace-brand">한의결</span>
+            <span className="server-status" data-state={serverStatus}>서버 {serverStatus}</span>
           </header>}
 
           <main className="main-content">

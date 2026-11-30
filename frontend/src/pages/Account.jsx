@@ -1,4 +1,5 @@
 
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import WorkspaceIcon from '../components/WorkspaceIcon'
@@ -11,6 +12,7 @@ export default function Account({ currentRole, onOpenChat }) {
 }
 
 function AccountWorkspace({ currentRole, onOpenChat, initialView }) {
+  const { notify } = useWorkspaceDialogs()
   const [selectedMenu, setSelectedMenu] = useState(
     initialView === 'chat' ? 'chat' : 'profile'
   )
@@ -96,7 +98,7 @@ const saveProfile = async () => {
 
     setProfile(data.profile)
     setSelectedMenu('profile')
-    alert('계정 정보가 수정되었습니다.')
+    notify('계정 정보가 수정되었습니다.')
   } catch (error) {
     setSaveError(error.message)
   } finally {
@@ -147,7 +149,7 @@ const changePassword = async () => {
     setConfirmPassword('')
     setSelectedMenu('profile')
 
-    alert('비밀번호가 변경되었습니다.')
+    notify('비밀번호가 변경되었습니다.')
   } catch (error) {
     setPasswordError(error.message)
   } finally {
@@ -157,7 +159,9 @@ const changePassword = async () => {
 
   return (
     <div className="workspace-page">
-      <h2 className="workspace-title"><WorkspaceIcon name="chat" />소통·계정</h2>
+      <header className="workspace-title-banner">
+        <h2 className="workspace-title"><WorkspaceIcon name="chat" />소통·계정</h2>
+      </header>
 
       {selectedMenu === 'profile' && (
         <div className="account-overview account-home">
@@ -201,13 +205,13 @@ const changePassword = async () => {
           <section className="workspace-panel">
             <h3 className="workspace-section-title"><WorkspaceIcon name="person" tone="blue" />직원 관리</h3>
             <p>직원 목록과 초대·승인 상태를 확인합니다.</p>
-            <Link to="/staff">직원 목록 보기</Link>
+            <Link to="/staff" className="workspace-primary">직원 목록 보기</Link>
           </section>
         )}
         </div>
       )}
       {selectedMenu === 'editProfile' && (
-        <div className="workspace-panel">
+        <div className="workspace-panel workspace-reveal">
           <button onClick={() => setSelectedMenu('profile')}>
             내 프로필로 돌아가기
           </button>
@@ -261,7 +265,7 @@ const changePassword = async () => {
       )}
 
       {selectedMenu === 'changePassword' && (
-  <div className="workspace-panel">
+  <div className="workspace-panel workspace-reveal">
     <button onClick={() => setSelectedMenu('profile')}>
       내 프로필로 돌아가기
     </button>
@@ -313,7 +317,7 @@ const changePassword = async () => {
   </div>
 )}
             {selectedMenu === 'chat' && (
-        <div className="workspace-panel">
+        <div className="workspace-panel workspace-reveal">
           <h3>채팅방 보기</h3>
           <button type="button" onClick={onOpenChat}>채팅방 열기</button>
           <button type="button" onClick={() => setSelectedMenu('profile')}>내 프로필</button>

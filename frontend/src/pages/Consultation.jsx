@@ -1,11 +1,14 @@
 
 
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import WorkspaceIcon from '../components/WorkspaceIcon'
+import './Consultation.css'
 
 
 export default function Consultation() {
+  const { notify, askReason } = useWorkspaceDialogs()
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -272,12 +275,12 @@ export default function Consultation() {
     const name = customCandidate.trim()
 
     if (!name) {
-      alert('병증명을 입력해 주세요.')
+      notify('병증명을 입력해 주세요.')
       return
     }
 
     if (selectedCandidates.includes(name)) {
-      alert('이미 추가된 병증입니다.')
+      notify('이미 추가된 병증입니다.')
       return
     }
 
@@ -446,20 +449,20 @@ export default function Consultation() {
     if (isWritingConsultation) return
     const pause = mode === 'pause'
     if (!activeCaseId) {
-      alert('환자 정보가 없습니다.')
+      notify('환자 정보가 없습니다.')
       return
     }
 
     if (!pause && !symptoms.trim()) {
-      alert('증상을 입력해 주세요.')
+      notify('증상을 입력해 주세요.')
       return
     }
 
     if (selectedDiseaseId !== null && manualDiseaseText) {
-      alert('기업 병증 후보와 직접 입력 병증은 동시에 저장할 수 없습니다.')
+      notify('기업 병증 후보와 직접 입력 병증은 동시에 저장할 수 없습니다.')
       return
     }
-    const reason = pause ? window.prompt('진료 중단 사유를 입력해 주세요.')?.trim() : null
+    const reason = pause ? await askReason('진료 중단 사유를 입력해 주세요.', { title: '진료 중단' }) : null
     if (pause && !reason) return
     const consultation = {
       operation: 'SAVE',
@@ -489,31 +492,91 @@ export default function Consultation() {
       const data = await response.json()
 
       if (!response.ok) {
-        alert(
+        notify(
             data.error?.message || '상담 상태 또는 기록을 저장하지 못했습니다.'
         )
         return
       }
 
       if (pause || data.record.status === 'COMPLETED') {
-        if (!pause) alert('상담일지가 저장되어 진료가 완료되었습니다.')
+        if (!pause) notify('상담일지가 저장되어 진료가 완료되었습니다.')
         navigate('/today')
         return
       }
       setSavedConsultationId(data.record.id)
       setSavedConsultation(true)
-      alert('상담일지가 저장되었습니다.')
+      notify('상담일지가 저장되었습니다.')
     } catch (error) {
       console.error('상담일지 저장 오류:', error)
-      alert('서버 연결에 실패했습니다.')
+      notify('서버 연결에 실패했습니다.')
     } finally {
       setIsWritingConsultation(false)
     }
   }
 
+  const evidencePanel = evidenceCandidate && (
+    <section className="consultation-evidence workspace-reveal" id={`disease-evidence-${evidenceCandidate.id}`}
+      aria-label="병증 근거 상세">
+      <h4>병증 근거 상세</h4>
+
+      <p>병증명: {evidenceCandidate.name}</p>
+
+      <h4>검색 순위 근거</h4>
+      {evidenceCandidate.rankingBasis ? (
+        <>
+          <p>키워드 검색과 의미 유사도 검색의 순위를 종합한 결과, 전체 후보 중 {evidenceCandidate.rank}위입니다.</p>
+          <ul>
+            <li>키워드 검색 · {evidenceCandidate.rankingBasis.keywordRank == null
+              ? '키워드 검색 결과에 포함되지 않음' : `${evidenceCandidate.rankingBasis.keywordRank}위`}</li>
+            <li>의미 유사도 검색 · {evidenceCandidate.rankingBasis.semanticRank == null
+              ? '의미 유사도 검색 결과에 포함되지 않음' : `${evidenceCandidate.rankingBasis.semanticRank}위`}</li>
+          </ul>
+        </>
+      ) : <p>이 검색의 세부 순위 근거를 확인할 수 없습니다.</p>}
+
+      <h4>입력 증상과 원문의 관련 내용</h4>
+      {evidenceCandidate.explanation?.message && (
+        evidenceCandidate.explanation.status === 'WITHHELD' ? (
+          <div className="consultation-explanation-notice">
+            <strong>AI 설명 보류</strong>
+            <p>{evidenceCandidate.explanation.message}</p>
+          </div>
+        ) : <p>{evidenceCandidate.explanation.message}</p>
+      )}
+      {evidenceCandidate.explanation?.status === 'READY' && (
+        <>
+          <p>{evidenceCandidate.explanation.text}</p>
+          {evidenceCandidate.explanation.checkedItems.length > 0 &&
+            <p>확인 범위 · {evidenceCandidate.explanation.checkedItems.join(', ')}</p>}
+          {evidenceCandidate.explanation.uncheckedItems.length > 0 &&
+            <p>미확인 범위 · {evidenceCandidate.explanation.uncheckedItems.join(', ')}</p>}
+          {evidenceCandidate.explanation.unexplainedSymptoms.length > 0 &&
+            <p>설명되지 않은 증상 · {evidenceCandidate.explanation.unexplainedSymptoms.join(', ')}</p>}
+        </>
+      )}
+      <h4>후보 원문</h4>
+      {!evidenceCandidate.evidence?.length && <p>표시할 원문 발췌가 없습니다.</p>}
+      {(evidenceCandidate.evidence ?? []).map((source) => (
+        <section className="consultation-source" key={source.sourceId}>
+          <p>{source.sourceTitle} · {source.sourceLocation}</p>
+          <blockquote>{source.excerpt}</blockquote>
+          <button type="button" onClick={() => openSource(source.sourceUrl)}>원문 보기</button>
+        </section>
+      ))}
+      {sourceDetail?.loading && <p>원문을 불러오는 중입니다.</p>}
+      {sourceDetail?.error && <p role="alert">{sourceDetail.error}</p>}
+      {sourceDetail?.record && (
+        <p className="consultation-original workspace-reveal">{sourceDetail.record.originalText}</p>
+      )}
+
+    </section>
+  )
+
   return (
-      <div className="workspace-page">
-        <h2 className="workspace-title"><WorkspaceIcon name="document" />{fromToday && patient ? '진료 상담 일지 작성' : '진료·상담'}</h2>
+      <div className="workspace-page consultation-page">
+        <header className="workspace-title-banner">
+          <h2 className="workspace-title"><WorkspaceIcon name="document" />{fromToday && patient ? '진료 상담 일지 작성' : '진료·상담'}</h2>
+        </header>
         {draftError && <p role="alert">상담기록 연결 오류: {draftError}</p>}
         {patient && !draftReady && !draftError && <p>진료 중 상담기록 연결 중...</p>}
 
@@ -534,108 +597,80 @@ export default function Consultation() {
 
               </aside>
               <section className="workspace-panel workspace-editor-main">
-              <h3>증상 입력</h3>
+              <h3 className="consultation-field-title"><label htmlFor="consultation-symptoms">증상 입력</label></h3>
 
               <textarea
+                  id="consultation-symptoms"
+                  className="consultation-symptoms"
                   value={symptoms}
                   onChange={(e) => { setSymptoms(e.target.value); setSavedConsultation(false) }}
                   placeholder="환자가 설명한 증상을 입력해 주세요."
-                  rows={6}
-                  style={{
-                    width: '100%',
-                    maxWidth: '700px',
-                    padding: '12px',
-                    boxSizing: 'border-box',
-                    resize: 'vertical',
-                  }}
+                  rows={5}
               />
 
-              <h3>AI 병증 후보 추천</h3>
+              <section className="consultation-search" aria-labelledby="consultation-analysis-title">
+                <h3 id="consultation-analysis-title"><WorkspaceIcon name="search" />AI 병증 후보 추천</h3>
+                <div className="consultation-search-toolbar">
+                  <button className="workspace-primary" type="button"
+                    onClick={analyzeSymptoms} disabled={isAnalyzing}>
+                    {isAnalyzing ? '분석 중…' : 'AI 병증 분석'}
+                  </button>
+                  {isAnalyzing && <p className="consultation-search-progress" role="status">
+                    <span aria-hidden="true" />병증 후보를 찾는 중입니다.
+                  </p>}
+                </div>
 
-              <p>
-                입력한 증상을 분석하여 관련 병증 후보를 표시합니다.
-              </p>
-
-              <div
-                  style={{
-                    border: '1px solid #ddd',
-                    borderRadius: '8px',
-                    padding: '16px',
-                    maxWidth: '700px',
-                  }}
-              >
-
-                {aiCandidates.length === 0 ? (
-                    <p>아직 AI 분석 결과가 없습니다.</p>
-                ) : (
-                    <div>
-                      {visibleCandidates.map((candidate) => (
-                          <div
-                              key={candidate.id}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '12px',
-                                marginBottom: '12px',
-                              }}
-                          >
-                            <label>
-                              <input
-                                  type="checkbox"
-                                  checked={selectedDiseaseId === candidate.id}
-                                  onChange={() => toggleAiCandidate(candidate)}
-                              />
-                              {' '}{candidate.name}
-                            </label>
-
-                            <button
-                                type="button"
+                <div aria-busy={isAnalyzing} className="consultation-search-results">
+                  {!isAnalyzing && aiCandidates.length === 0 && !analysisMessage && !analysisError &&
+                    <p className="consultation-search-hint">증상을 입력하면 병증 후보가 여기에 표시됩니다.</p>}
+                  {visibleCandidates.length > 0 && (
+                    <ul className="consultation-candidate-list" aria-label="병증 후보">
+                      {visibleCandidates.map((candidate, index) => {
+                        const selected = selectedDiseaseId === candidate.id
+                        const expanded = evidenceCandidate?.id === candidate.id
+                        return (
+                          <li key={candidate.id} className={index < 3 ? 'consultation-candidate' : 'consultation-candidate workspace-reveal'} data-selected={selected}>
+                            <div className="consultation-candidate-row">
+                              <label>
+                                <input type="checkbox" checked={selected} onChange={() => toggleAiCandidate(candidate)} />
+                                {candidate.name}
+                              </label>
+                              <button type="button" aria-expanded={expanded}
+                                aria-controls={expanded ? `disease-evidence-${candidate.id}` : undefined}
                                 onClick={() => {
                                   ++sourceSequence.current
                                   setSourceDetail(null)
-                                  setEvidenceCandidate(candidate)
-                                }}
-                            >
-                              근거보기
-                            </button>
-
-                          </div>
-                      ))}
-                    </div>
-                )}
-
-                <button
-                    type="button"
-                    onClick={analyzeSymptoms}
-                    disabled={isAnalyzing}
-                >
-                  {isAnalyzing ? '분석 중...' : 'AI 병증 분석'}
-                </button>
-                {hasPendingExplanations && <p>AI 근거를 확인하고 있습니다.</p>}
-                {analysisMessage && (
-                    <p>{analysisMessage}</p>
-                )}
-
-                {analysisError && (
-                    <p style={{color: 'red'}}>
-                      {analysisError}
-                    </p>
-                )}
-
-                <div style={{marginTop: '16px'}}>
-                  {aiCandidates.length > 3 && (
-                      <button
-                          type="button"
-                          onClick={() => {
-                            if (!showAllCandidates) requestMoreExplanations()
-                            setShowAllCandidates((prev) => !prev)
-                          }}
-                      >
-                        {showAllCandidates ? '접기' : '더보기'}
-                      </button>
+                                  setEvidenceCandidate(expanded ? null : candidate)
+                                }}>
+                                {expanded ? '근거 닫기' : '근거 보기'}
+                              </button>
+                            </div>
+                            {expanded && evidencePanel}
+                          </li>
+                        )
+                      })}
+                    </ul>
                   )}
+                  {hasPendingExplanations && <p className="consultation-search-hint" role="status">AI 설명을 확인하고 있습니다.</p>}
+                  {analysisMessage && <p role="status">{analysisMessage}</p>}
+                  {analysisError && <p className="consultation-search-error" role="alert">{analysisError}</p>}
                 </div>
-              </div>
+
+                {aiCandidates.length > 3 && (
+                  <button type="button" aria-expanded={showAllCandidates}
+                    onClick={() => {
+                      if (!showAllCandidates) requestMoreExplanations()
+                      else if (aiCandidates.slice(3).some(candidate => candidate.id === evidenceCandidate?.id)) {
+                        ++sourceSequence.current
+                        setSourceDetail(null)
+                        setEvidenceCandidate(null)
+                      }
+                      setShowAllCandidates(!showAllCandidates)
+                    }}>
+                    {showAllCandidates ? '접기' : '더보기'}
+                  </button>
+                )}
+              </section>
 
 
               {currentPrescriptionSearch && (
@@ -650,8 +685,8 @@ export default function Consultation() {
                       <p>연결 {prescriptionResult.summary.connectedCount}건 · 평가 {prescriptionResult.summary.scoredCount}건</p>
                       <ol>
                         {(showAllPrescriptions ? prescriptionResult.candidates : prescriptionResult.candidates.slice(0, 3))
-                          .map((candidate) => (
-                            <li key={candidate.id}>
+                          .map((candidate, index) => (
+                            <li key={candidate.id} className={index >= 3 ? 'workspace-reveal' : undefined}>
                               {candidate.name}{' '}
                               {candidate.explanation?.text && <p>{candidate.explanation.text}</p>}
                               {candidate.explanation?.message && <p>{candidate.explanation.message}</p>}
@@ -809,90 +844,7 @@ export default function Consultation() {
                 오늘의 업무로 돌아가기
               </button>
 
-              {evidenceCandidate && (
-                  <div
-                      style={{
-                        position: 'fixed',
-                        inset: 0,
-                        backgroundColor: 'rgba(0, 0, 0, 0.5)',
-                        display: 'flex',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        zIndex: 1000,
-                      }}
-                  >
-                    <div
-                        role="dialog"
-                        aria-modal="true"
-                        aria-label="병증 근거 상세"
-                        style={{
-                          backgroundColor: 'white',
-                          padding: '24px',
-                          borderRadius: '10px',
-                          width: '90%',
-                          maxWidth: '550px',
-                          maxHeight: '80vh',
-                          overflowY: 'auto',
-                        }}
-                    >
-                      <h3>병증 근거 상세</h3>
 
-                      <p>병증명: {evidenceCandidate.name}</p>
-
-                      <h4>검색 순위 근거</h4>
-                      {evidenceCandidate.rankingBasis ? (
-                        <>
-                          <p>키워드 검색과 의미 유사도 검색의 순위를 종합한 결과, 전체 후보 중 {evidenceCandidate.rank}위입니다.</p>
-                          <ul>
-                            <li>키워드 검색 · {evidenceCandidate.rankingBasis.keywordRank == null
-                              ? '키워드 검색 결과에 포함되지 않음' : `${evidenceCandidate.rankingBasis.keywordRank}위`}</li>
-                            <li>의미 유사도 검색 · {evidenceCandidate.rankingBasis.semanticRank == null
-                              ? '의미 유사도 검색 결과에 포함되지 않음' : `${evidenceCandidate.rankingBasis.semanticRank}위`}</li>
-                          </ul>
-                        </>
-                      ) : <p>이 검색의 세부 순위 근거를 확인할 수 없습니다.</p>}
-
-                      <h4>입력 증상과 원문의 관련 내용</h4>
-                      {evidenceCandidate.explanation?.message && <p>{evidenceCandidate.explanation.message}</p>}
-                      {evidenceCandidate.explanation?.status === 'READY' && (
-                        <>
-                          <p>{evidenceCandidate.explanation.text}</p>
-                          {evidenceCandidate.explanation.checkedItems.length > 0 &&
-                            <p>확인 범위 · {evidenceCandidate.explanation.checkedItems.join(', ')}</p>}
-                          {evidenceCandidate.explanation.uncheckedItems.length > 0 &&
-                            <p>미확인 범위 · {evidenceCandidate.explanation.uncheckedItems.join(', ')}</p>}
-                          {evidenceCandidate.explanation.unexplainedSymptoms.length > 0 &&
-                            <p>설명되지 않은 증상 · {evidenceCandidate.explanation.unexplainedSymptoms.join(', ')}</p>}
-                        </>
-                      )}
-                      <h4>후보 원문</h4>
-                      {!evidenceCandidate.evidence?.length && <p>표시할 원문 발췌가 없습니다.</p>}
-                      {(evidenceCandidate.evidence ?? []).map((source) => (
-                        <section key={source.sourceId}>
-                          <p>{source.sourceTitle} · {source.sourceLocation}</p>
-                          <blockquote>{source.excerpt}</blockquote>
-                          <button type="button" onClick={() => openSource(source.sourceUrl)}>원문 보기</button>
-                        </section>
-                      ))}
-                      {sourceDetail?.loading && <p>원문을 불러오는 중입니다.</p>}
-                      {sourceDetail?.error && <p role="alert">{sourceDetail.error}</p>}
-                      {sourceDetail?.record && (
-                        <p style={{ whiteSpace: 'pre-wrap' }}>{sourceDetail.record.originalText}</p>
-                      )}
-
-                      <button
-                          type="button"
-                          onClick={() => {
-                            ++sourceSequence.current
-                            setSourceDetail(null)
-                            setEvidenceCandidate(null)
-                          }}
-                      >
-                        닫기
-                      </button>
-                    </div>
-                  </div>
-              )}
 
               </section>
             </div>
@@ -955,7 +907,7 @@ export default function Consultation() {
                   <div><dt>진료 중</dt><dd>{patients.length}명</dd></div>
                 </dl>
               )}
-              <button type="button" onClick={() => navigate('/today')}>접수·대기·진행 환자 보기</button>
+              <button type="button" onClick={() => navigate('/today')}>전체 접수 환자 보기</button>
             </section>
             </div>
         )}

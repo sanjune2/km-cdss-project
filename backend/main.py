@@ -655,6 +655,7 @@ from datetime import date
 @app.get("/api/visits")
 def get_visits(
     scope: str = "all",
+    includePreviousActive: bool = False,
     account=Depends(require_authenticated_user)
 ):
     if account["ROLE_CD"] not in ("DOCTOR", "DESK"):
@@ -678,6 +679,8 @@ def get_visits(
                     v."WAITING_AT",
                     v."STARTED_AT",
                     v."COMPLETED_AT",
+                    (v."REGISTERED_AT" AT TIME ZONE 'Asia/Seoul')::date =
+                        (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date AS is_today,
                     p."NAME", p."BIRTH_DATE", p."PHONE", p."ADDRESS", a."NAME" AS doctor_name,
                     c."CASE_UNIQN" AS case_id
                 FROM "VISIT" v
@@ -691,8 +694,12 @@ def get_visits(
                     ORDER BY "CASE_UNIQN" DESC LIMIT 1
                 ) c ON TRUE
                 WHERE p."CLINIC_UNIQN" = :clinic_id
-                  AND (v."REGISTERED_AT" AT TIME ZONE 'Asia/Seoul')::date =
-                      (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date
+                  AND (
+                      (v."REGISTERED_AT" AT TIME ZONE 'Asia/Seoul')::date =
+                          (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date
+                      OR (:include_previous_active AND v."STATUS_CD" IN
+                          ('REGISTERED', 'WAITING', 'IN_PROGRESS', 'INTERRUPTED'))
+                  )
                   AND (
                       :scope = 'all'
                       OR v."STATUS_CD" = 'WAITING'
@@ -706,7 +713,8 @@ def get_visits(
             """),
             {
                 "clinic_id": account["CLINIC_UNIQN"],
-                "scope": scope
+                "scope": scope,
+                "include_previous_active": includePreviousActive
             }
         ).mappings().all()
 
@@ -723,6 +731,7 @@ def get_visits(
             "caseId": row["case_id"],
             "doctorId": row["DOCTOR_UNIQN"],
             "status": row["STATUS_CD"],
+            "isToday": row["is_today"],
             "registeredAt": row["REGISTERED_AT"].isoformat(),
             "waitingAt": (
                 row["WAITING_AT"].isoformat()

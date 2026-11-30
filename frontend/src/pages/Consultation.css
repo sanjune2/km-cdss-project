@@ -1,0 +1,104 @@
+.consultation-page .workspace-editor-info { background: #f9fbfa; }
+.consultation-page .workspace-editor-main { min-width: 0; }
+.consultation-field-title { margin-bottom: 8px; font-size: 17px; }
+.consultation-page textarea.consultation-symptoms {
+  width: 100%;
+  max-width: 760px;
+  padding: 14px 16px;
+  border-color: #bdcfc6;
+  border-radius: 12px;
+  background: #fcfefd;
+  line-height: 1.65;
+}
+
+.consultation-search {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  max-width: 760px;
+  margin-top: 22px;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid #c7e0d4;
+  border-radius: 16px;
+  background: linear-gradient(150deg, #eaf7f0, #f8fbf9 78%);
+}
+
+.consultation-search > h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 19px;
+}
+
+.consultation-search-toolbar, .consultation-candidate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.consultation-search-results { width: 100%; }
+.consultation-search-results > p { margin-block: 8px 0; }
+.consultation-search-hint { color: var(--workspace-muted); }
+.consultation-search-error { color: #a52b28; }
+.consultation-search-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--workspace-green);
+  font-weight: 700;
+}
+.consultation-search-progress > span {
+  width: 15px;
+  height: 15px;
+  border: 2px solid #a9ccbb;
+  border-right-color: var(--workspace-green);
+  border-radius: 50%;
+}
+
+.consultation-candidate-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.consultation-candidate {
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+  background: white;
+}
+.consultation-candidate[data-selected="true"] { border-color: #629781; background: #e9f6ee; }
+.consultation-candidate-row { justify-content: space-between; padding: 10px 12px; }
+.consultation-candidate-row label { display: flex; align-items: center; gap: 7px; font-weight: 700; }
+.consultation-candidate-row input { accent-color: var(--workspace-green); }
+.consultation-candidate-row button[aria-expanded="true"] { color: var(--workspace-green); background: #e4f5eb; }
+.consultation-evidence {
+  margin: 0 12px 12px;
+  padding: 12px 16px;
+  border-inline-start: 3px solid #639d82;
+  border-radius: 0 8px 8px 0;
+  background: #f5f9f7;
+  overflow-wrap: anywhere;
+}
+.consultation-evidence > h4:first-child { margin-top: 0; }
+.consultation-explanation-notice {
+  padding: 10px 12px;
+  border: 1px solid #e9d6a5;
+  border-radius: 8px;
+  background: #fff5de;
+  color: #644710;
+}
+.consultation-explanation-notice p { margin: 3px 0 0; }
+.consultation-source + .consultation-source { margin-top: 16px; }
+.consultation-source blockquote {
+  margin-inline: 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid #8eb7a5;
+  background: white;
+  line-height: 1.7;
+}
+.consultation-original { white-space: pre-wrap; }
+
+@keyframes consultation-spin { to { transform: rotate(360deg); } }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .consultation-search-progress > span { animation: consultation-spin 750ms linear infinite; }
+  .consultation-candidate { transition: background-color 150ms ease, border-color 150ms ease; }
+}

@@ -1,4 +1,5 @@
 
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import WorkspaceIcon from '../components/WorkspaceIcon'
 import './Staff.css'
@@ -17,6 +18,7 @@ const statusLabels = {
 }
 
 export default function Staff() {
+  const { notify, askConfirmation, showCopy } = useWorkspaceDialogs()
   const [staff, setStaff] = useState([])
   const [invitations, setInvitations] = useState([])
   const [filter, setFilter] = useState('ALL')
@@ -102,7 +104,7 @@ export default function Staff() {
   }
 
   const changeStaff = async (id, action, body, message, confirmed = false) => {
-    if (!confirmed && !window.confirm(`${message} 진행할까요?`)) return
+    if (!confirmed && !await askConfirmation(`${message} 진행할까요?`)) return
 
     setWorking(true)
 
@@ -113,17 +115,17 @@ export default function Staff() {
       })
 
       await loadStaff()
-      alert(`${message} 완료되었습니다.`)
+      notify(`${message} 완료되었습니다.`)
       return true
     } catch (err) {
-      alert(err.message)
+      notify(err.message)
     } finally {
       setWorking(false)
     }
   }
 
   const deleteStaff = async (id) => {
-    if (!window.confirm('직원을 삭제 처리할까요?')) return
+    if (!await askConfirmation('직원을 삭제 처리할까요?', { title: '직원 삭제', confirmLabel: '삭제', danger: true })) return
 
     setWorking(true)
 
@@ -133,9 +135,9 @@ export default function Staff() {
       })
 
       await loadStaff()
-      alert('직원이 삭제 처리되었습니다.')
+      notify('직원이 삭제 처리되었습니다.')
     } catch (err) {
-      alert(err.message)
+      notify(err.message)
     } finally {
       setWorking(false)
     }
@@ -177,9 +179,9 @@ export default function Staff() {
   const copyInvitationLink = async () => {
     try {
       await navigator.clipboard.writeText(invitationLink)
-      alert('초대 링크가 복사되었습니다.')
+      notify('초대 링크가 복사되었습니다.')
     } catch {
-      window.prompt('초대 링크를 복사해 주세요.', invitationLink)
+      showCopy('초대 링크를 복사해 주세요.', invitationLink)
     }
   }
 
@@ -261,7 +263,7 @@ export default function Staff() {
 
           {inviteError && <p className="staff-invite-error" role="alert">{inviteError}</p>}
           {invitationLink && (
-            <div className="staff-invite-result" role="status">
+            <div className="staff-invite-result workspace-reveal" role="status">
               <p>{inviteResult.emailDelivery === 'sent'
                 ? '직원 이메일로 초대 링크를 보냈습니다.'
                 : inviteResult.emailDelivery === 'failed'

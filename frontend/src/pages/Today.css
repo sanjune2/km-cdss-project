@@ -6,52 +6,68 @@
 .today-dashboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 290px);
-  align-items: stretch;
-  gap: 16px;
+  align-items: start;
+  gap: 20px;
 }
 
 .today-primary { min-width: 0; }
 
 .today-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 24px;
+  gap: 12px 24px;
+  padding: clamp(20px, 3vw, 34px);
+  margin-bottom: 16px;
+  border-radius: 17px;
+  color: white;
+  background: radial-gradient(ellipse at 95% 100%, #23775a, transparent 70%), #103f32;
 }
 
 .today-page .today-heading h2 {
   margin: 0;
+  font-size: clamp(25px, 3vw, 38px);
 }
 
-.today-heading select {
-  padding: 8px;
-  border: 1px solid #d7e1da;
-  border-radius: 6px;
-  background: white;
-  color: #26352e;
+.today-date {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: #dcf2e8;
+  font-weight: 700;
 }
+
+.today-date .workspace-icon { --icon-size: 28px; color: inherit; background: #ffffff22; }
 
 .today-summary {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0;
-  margin-bottom: 14px;
-  border: 1px solid var(--workspace-border);
-  border-radius: 9px;
-  background: white;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
-.summary-card {
-  display: flex;
+.today-page button.summary-card {
+  --summary-accent: #168365;
+  display: grid;
+  grid-template-columns: 8px 1fr;
   align-items: center;
-  gap: 7px;
-  padding: 10px 12px;
+  gap: 4px 9px;
+  padding: 13px clamp(12px, 2vw, 22px);
+  border: 1px solid var(--workspace-border);
+  border-radius: 13px;
+  background: white;
+  box-shadow: var(--workspace-shadow);
+  text-align: left;
+  font-weight: 400;
 }
 
-.summary-card + .summary-card { border-left: 1px solid var(--workspace-border); }
-.summary-card::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #168365; }
-.summary-card:nth-child(2)::before { background: #eaa333; }
-.summary-card:nth-child(4)::before { background: #64849d; }
+.today-page button.summary-card:enabled:hover { border-color: #9cc5b3; background: #f4faf6; }
+.today-page button.summary-card[aria-pressed="true"] { border-color: #598d77; background: #e5f3eb; }
+.today-page button.summary-card[aria-pressed="true"]:enabled:hover { background: #deeee5; }
+.summary-card::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--summary-accent); }
+.summary-card:nth-child(2) { --summary-accent: #b27516; }
+.summary-card:nth-child(4) { --summary-accent: #64849d; }
 
 .summary-card span {
   color: #66776c;
@@ -59,8 +75,11 @@
 }
 
 .summary-card strong {
-  font-size: 15px;
-  color: #245b46;
+  grid-column: 2;
+  font-size: clamp(22px, 2.5vw, 32px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: var(--workspace-ink);
 }
 
 .today-section {
@@ -68,7 +87,8 @@
   padding: 18px;
   background: white;
   border: 1px solid #e1e7e3;
-  border-radius: 10px;
+  border-radius: 14px;
+  box-shadow: var(--workspace-shadow);
 }
 
 .today-section h3 {
@@ -95,6 +115,26 @@
 
 .patient-table .visit-in-progress { background: var(--workspace-green-soft); }
 
+.patient-table .today-visit-empty {
+  text-align: center;
+  color: #52665a;
+}
+
+.today-visit-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #f0bdba;
+  border-radius: 6px;
+  background: #fff4f3;
+  color: #a52b28;
+}
+
+.today-visit-error p { margin: 0; }
+
 .patient-actions {
   display: flex;
   gap: 8px;
@@ -120,35 +160,18 @@
 .today-page .today-section > button:enabled:hover { background: var(--workspace-green-dark); }
 .today-page .patient-actions .danger-button:enabled:hover { background: #ffe5e2; }
 
-.status {
-  display: inline-block;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 13px;
+@media screen and (prefers-reduced-motion: no-preference) {
+  .patient-table tr[data-just-started="true"] > td { animation: visit-start-highlight 900ms ease-out; }
 }
 
-.status.waiting {
-  background: #fff3d9;
-  color: #936400;
-}
-
-.status.consulting {
-  background: #e2f3e9;
-  color: #236c46;
-}
-
-.status.completed {
-  background: #eeeeee;
-  color: #666666;
+@keyframes visit-start-highlight {
+  from { background-color: #acd9c3; }
+  to { background-color: transparent; }
 }
 
 @media (max-width: 1000px) {
   .today-summary {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .today-section {
-    overflow-x: auto;
   }
 
   .patient-table {
@@ -158,14 +181,15 @@
 
 .today-quick-menu {
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .quick-menu-card {
   padding: 18px;
   border: 1px solid #e1e7e3;
-  border-radius: 10px;
+  border-radius: 14px;
   background: white;
+  box-shadow: var(--workspace-shadow);
 }
 
 .quick-menu-card h4 {
@@ -194,7 +218,7 @@
 }
 
 @media (min-width: 801px) {
-  .today-page .summary-card {
+  .today-page button.summary-card {
     padding-block: 16px;
   }
 
@@ -211,18 +235,17 @@
     margin-bottom: 0;
   }
 
-  .today-page .patient-table td {
-    padding-block: 16px;
-  }
-
-  .today-quick-menu {
-    grid-template-rows: repeat(3, minmax(0, 1fr));
-  }
-
   .quick-menu-card {
     align-content: center;
     padding: 22px;
   }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .today-summary .summary-card { animation: workspace-rise 240ms var(--workspace-ease) both; }
+  .today-summary .summary-card:nth-child(2) { animation-delay: 35ms; }
+  .today-summary .summary-card:nth-child(3) { animation-delay: 70ms; }
+  .today-summary .summary-card:nth-child(4) { animation-delay: 105ms; }
 }
 
 @media (max-width: 800px) {

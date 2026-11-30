@@ -1,18 +1,41 @@
 
-import { useEffect, useState } from 'react'
+import { useWorkspaceDialogs } from '../components/WorkspaceDialogs'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import IngredientDoseFields from '../components/IngredientDoseFields'
 import WorkspaceIcon from '../components/WorkspaceIcon'
+import EmptyTableRow from '../components/EmptyTableRow'
+import ClearableSearch from '../components/ClearableSearch'
+import './Prescriptions.css'
 import { doseInputError, evaluationLabel, formatOriginalDose, formatPrescribedDose,
   prescriptionCandidates, selectedDiseaseForCatalog, serializeIngredient } from '../prescriptionUtils'
 
 export default function Prescriptions({ currentRole }) {
+  const { notify, askConfirmation } = useWorkspaceDialogs()
   const isDesk = currentRole === 'desk'
   const [printCount, setPrintCount] = useState(0)
   const [printHistoryLoading, setPrintHistoryLoading] = useState(false)
   const [isPrinting, setIsPrinting] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
+  const [completionNotice, setCompletionNotice] = useState(null)
+
+  useEffect(() => {
+    if (!completionNotice) return
+    const timeout = setTimeout(() => setCompletionNotice(null), 5000)
+    return () => clearTimeout(timeout)
+  }, [completionNotice])
+
+  const completionFeedback = (
+    <div className="prescription-feedback-region" role="status" aria-atomic="true">
+      {completionNotice && (
+        <div className="prescription-feedback">
+          <span className="prescription-feedback-check" aria-hidden="true">✓</span>
+          <span>{completionNotice.message}</span>
+        </div>
+      )}
+    </div>
+  )
 
   const patient = location.state?.patient
   const consultationId = location.state?.consultationId
@@ -28,6 +51,7 @@ export default function Prescriptions({ currentRole }) {
 
   const [selectedPrescription, setSelectedPrescription] = useState(aiPrescription?.name ?? null)
   const [prescriptionSource, setPrescriptionSource] = useState(aiPrescription ? 'ai' : 'manual')
+  const [sourceHasIngredients, setSourceHasIngredients] = useState(Boolean(aiPrescription?.ingredients?.length))
   const [catalogPrescriptionId, setCatalogPrescriptionId] = useState(null)
   const [prescriptionText, setPrescriptionText] = useState('')
   const [consultationRecords, setConsultationRecords] = useState([])
@@ -73,11 +97,21 @@ export default function Prescriptions({ currentRole }) {
   const [isSaving, setIsSaving] = useState(false)
   const [prescriptionRecords, setPrescriptionRecords] = useState([])
   const [historyKeyword, setHistoryKeyword] = useState('')
+  const savedRowId = !isDesk && !isNewPrescription ? location.state?.savedRxId : null
+  const savedRow = useRef(null)
+  const scrolledLocation = useRef(null)
+
+  useEffect(() => {
+    if (savedRowId == null || !savedRow.current || scrolledLocation.current === location.key) return
+    scrolledLocation.current = location.key
+    savedRow.current.scrollIntoView({ block: 'nearest' })
+  }, [savedRowId, location.key, prescriptionRecords])
   const [detailPrescription, setDetailPrescription] = useState(null)
   const printRxId = detailPrescription?.rxId
   const printVersionId = detailPrescription?.versionId
   const [editPrescription, setEditPrescription] = useState(null)
   const [listError, setListError] = useState('')
+  const [listLoading, setListLoading] = useState(true)
 
   useEffect(() => {
       if (!isDesk || !printRxId || !printVersionId) {
@@ -130,7 +164,9 @@ export default function Prescriptions({ currentRole }) {
   useEffect(() => {
     if (isNewPrescription) return
 
+    let active = true
     const loadPrescriptions = async () => {
+      setListLoading(true)
       try {
         setListError('')
 
@@ -146,17 +182,20 @@ export default function Prescriptions({ currentRole }) {
         }
 
         const data = await response.json()
-        setPrescriptionRecords((data.records || []).map((record) => ({
+        if (active) setPrescriptionRecords((data.records || []).map((record) => ({
           ...record,
           status: isDesk || record.lastDeliveredVersionId === record.currentVersionId ? '전송' : '미전송',
         })))
       } catch (error) {
         console.error('처방전 목록 조회 오류:', error)
-        setListError('처방전 목록을 불러오지 못했습니다.')
+        if (active) setListError('처방전 목록을 불러오지 못했습니다.')
+      } finally {
+        if (active) setListLoading(false)
       }
     }
 
-  loadPrescriptions()
+    loadPrescriptions()
+    return () => { active = false }
 }, [isDesk, isNewPrescription])
 
     useEffect(() => {
@@ -195,7 +234,7 @@ export default function Prescriptions({ currentRole }) {
   loadConsultationData()
 }, [isNewPrescription])
 
-  const [savedPrescription, setSavedPrescription] = useState(false)
+  const [savedPrescription, setSavedPrescription] = useState(null)
 
   useEffect(() => {
     if (!isNewPrescription || !activeConsultationId || passedRecommendation) return
@@ -235,6 +274,7 @@ export default function Prescriptions({ currentRole }) {
     setCatalogPrescriptionId(null)
     setPrescriptionText('')
     setHerbs(candidate.ingredients ?? [])
+    setSourceHasIngredients(Boolean(candidate.ingredients?.length))
   }
 
   const savePrescription = async () => {
@@ -252,26 +292,26 @@ export default function Prescriptions({ currentRole }) {
           consultationId || selectedConsultationId
 
     if (!prescriptionPatient?.id || !prescriptionConsultationId) {
-      alert('환자 또는 상담일지 정보가 없습니다.')
+      notify('환자 또는 상담일지 정보가 없습니다.')
       return
     }
 
     if (!selectedPrescription?.trim()) {
-      alert('처방을 먼저 선택해 주세요.')
+      notify('처방을 먼저 선택해 주세요.')
       return
     }
 
     // v1.3: 직접 입력 약재의 원본 용량·단위는 임의로 생성하지 않는다.
     if (herbs.some((herb) => !herb.name.trim())) {
-      alert('약재명을 입력해 주세요.')
+      notify('약재명을 입력해 주세요.')
       return
     }
 
     const doseError = doseInputError(herbs)
-    if (doseError) { alert(doseError); return }
+    if (doseError) { notify(doseError); return }
 
     if (prescriptionSource === 'ai' && !selectedAiPrescription?.searchId) {
-      alert('선택한 처방의 검색 기록을 확인할 수 없습니다. 후보 목록에서 다시 선택해 주세요.')
+      notify('선택한 처방의 검색 기록을 확인할 수 없습니다. 후보 목록에서 다시 선택해 주세요.')
       return
     }
     setIsSaving(true)
@@ -301,17 +341,19 @@ export default function Prescriptions({ currentRole }) {
       const data = await response.json()
 
       if (!response.ok) {
-        alert(data.error?.message || '처방전 저장에 실패했습니다.')
+        notify(data.error?.message || '처방전 저장에 실패했습니다.')
         return
       }
 
-      setSavedPrescription(true)
-      alert(data.visitCompleted
-        ? '처방전이 저장되어 진료가 완료되었습니다.'
-        : '처방전이 저장되었습니다.')
+      setSavedPrescription({ rxId: data.record?.rxId })
+      setCompletionNotice({
+        message: data.visitCompleted
+          ? '처방전을 저장했습니다. 진료가 완료되었습니다.'
+          : '처방전을 저장했습니다.',
+      })
     } catch (error) {
       console.error('처방전 저장 오류:', error)
-      alert('서버 연결에 실패했습니다.')
+      notify('서버 연결에 실패했습니다.')
     } finally {
       setIsSaving(false)
     }
@@ -334,7 +376,7 @@ const openPrescriptionDetail = async (record) => {
   try {
     setDetailPrescription(await fetchPrescriptionVersion(record))
   } catch (error) {
-    alert(error.message)
+    notify(error.message)
   }
 }
 
@@ -342,7 +384,7 @@ const openPrescriptionCorrection = async (record) => {
   try {
     setEditPrescription({ ...await fetchPrescriptionVersion(record), reason: '' })
   } catch (error) {
-    alert(error.message)
+    notify(error.message)
   }
 }
 
@@ -350,7 +392,7 @@ const updatePrescription = async () => {
   if (!editPrescription || isUpdating) return
 
   if (!editPrescription.prescriptionName.trim()) {
-    alert('처방명을 입력해 주세요.')
+    notify('처방명을 입력해 주세요.')
     return
   }
 
@@ -358,12 +400,12 @@ const updatePrescription = async () => {
     editPrescription.herbs.some((herb) => !herb.name.trim()) ||
     !editPrescription.reason.trim()
   ) {
-    alert('약재명과 정정 사유를 입력해 주세요.')
+    notify('약재명과 정정 사유를 입력해 주세요.')
     return
   }
 
   const doseError = doseInputError(editPrescription.herbs)
-  if (doseError) { alert(doseError); return }
+  if (doseError) { notify(doseError); return }
 
   setIsUpdating(true)
 
@@ -393,7 +435,7 @@ const updatePrescription = async () => {
     const data = await response.json()
 
     if (!response.ok) {
-      alert(
+      notify(
         data.error?.message || '처방전 수정에 실패했습니다.'
       )
       return
@@ -413,10 +455,10 @@ const updatePrescription = async () => {
     )
 
     setEditPrescription(null)
-    alert('처방전이 수정되었습니다.')
+    notify('처방전이 수정되었습니다.')
   } catch (error) {
     console.error('처방전 수정 오류:', error)
-    alert('서버 연결에 실패했습니다.')
+    notify('서버 연결에 실패했습니다.')
   } finally {
     setIsUpdating(false)
   }
@@ -425,8 +467,16 @@ const updatePrescription = async () => {
 const sendPrescription = async (record) => {
   if (record.status !== '미전송') return
 
-  const confirmed = window.confirm(
-    `${record.patientName} 환자의 처방전을 안내데스크로 전송하시겠습니까?`
+  const confirmed = await askConfirmation(
+    '아래 처방전을 안내데스크로 전송하시겠습니까?',
+    {
+      title: '처방전 전송',
+      confirmLabel: '전송하기',
+      details: [
+        { label: '환자명', value: record.patientName },
+        { label: '처방명', value: record.prescriptionName },
+      ],
+    }
   )
 
   if (!confirmed) return
@@ -445,7 +495,7 @@ const sendPrescription = async (record) => {
     const data = await response.json()
 
     if (!response.ok) {
-      alert(
+      notify(
         typeof data.detail === 'string'
           ? data.detail
           : '처방전 전송에 실패했습니다.'
@@ -461,10 +511,10 @@ const sendPrescription = async (record) => {
       )
     )
 
-    alert('처방전이 안내데스크로 전송되었습니다.')
+    setCompletionNotice({ message: '안내데스크에 전송했습니다.', sentId: data.record.rxId })
   } catch (error) {
     console.error('처방전 전송 오류:', error)
-    alert('서버 연결에 실패했습니다.')
+    notify('서버 연결에 실패했습니다.')
   }
 }
 
@@ -476,6 +526,7 @@ const sendPrescription = async (record) => {
       const sentCount = prescriptionRecords.filter(record => record.status === '전송').length
       return (
         <div className="workspace-page">
+          {completionFeedback}
           <div className="workspace-heading-row">
             <h2 className="workspace-title"><WorkspaceIcon name="document" />처방 관리</h2>
 
@@ -500,49 +551,35 @@ const sendPrescription = async (record) => {
           <section className="workspace-panel prescription-history">
           <div className="workspace-heading-row">
             <h3 className="workspace-section-title"><WorkspaceIcon name="document" />처방전 이력</h3>
-            <input aria-label="처방전 이력 검색" placeholder="환자명 또는 처방명"
-              value={historyKeyword} onChange={event => setHistoryKeyword(event.target.value)} />
+            <ClearableSearch aria-label="처방전 이력 검색" placeholder="환자명 또는 처방명"
+              value={historyKeyword} onChange={setHistoryKeyword} />
           </div>
 
           {listError && <p style={{ color: 'red' }}>{listError}</p>}
 
           <div className="workspace-table-scroll">
-          <table
-              style={{
-                width: '100%',
-                marginTop: '20px',
-                borderCollapse: 'collapse',
-                tableLayout: 'fixed',
-                textAlign: 'center',
-              }}
-            >
+          <table className="workspace-record-table prescription-history-table">
             <thead>
               <tr>
                 <th>작성 날짜</th>
                 <th>환자명</th>
                 <th>처방명</th>
                 <th>상태</th>
-                <th>작업</th>
+                <th><span className={currentRole === 'desk' ? 'prescription-actions-label' : 'prescription-actions-label prescription-actions-label--pair'}>작업</span></th>
               </tr>
             </thead>
 
             <tbody>
               {visibleRecords.map((record) => (
-                <tr key={record.id}>
+                <tr key={record.id} className={completionNotice?.sentId === record.id ? 'prescription-sent-row' : undefined}
+                  ref={record.id === savedRowId ? savedRow : null}
+                  data-recently-saved={record.id === savedRowId ? 'true' : undefined}>
                   <td>{(record.createdAt ?? record.savedAt)?.slice(0, 10) || '—'}</td>
                   <td>{record.patientName}</td>
                   <td>{record.prescriptionName}</td>
-                  <td><span className={`workspace-status${record.status === '미전송' ? ' pending' : ''}`}>{record.status}</span></td>
+                  <td><span className="workspace-status" data-tone={record.status === '미전송' ? 'pending' : 'positive'}>{record.status}</span></td>
                   <td>
-                      <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            justifyContent: 'center',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
+                      <div className="prescription-row-actions">
                     <button
                       type="button"
                       onClick={() => openPrescriptionDetail(record)}
@@ -553,7 +590,6 @@ const sendPrescription = async (record) => {
                           <button
                             type="button"
                             onClick={() => openPrescriptionCorrection(record)}
-                            style={{ marginLeft: '8px' }}
                           >
                             수정
                           </button>
@@ -562,7 +598,6 @@ const sendPrescription = async (record) => {
                           <button
                             type="button"
                             onClick={() => sendPrescription(record)}
-                            style={{ marginLeft: '8px' }}
                           >
                             전송
                           </button>
@@ -571,17 +606,17 @@ const sendPrescription = async (record) => {
                   </td>
                 </tr>
               ))}
+              {!listLoading && !listError && visibleRecords.length === 0 && (
+                <EmptyTableRow columns={5} icon={keyword ? 'search' : 'document'}>
+                  {keyword ? '일치하는 처방전이 없습니다.' : '저장된 처방전이 없습니다.'}
+                </EmptyTableRow>
+              )}
             </tbody>
           </table>
           </div>
-          {keyword && visibleRecords.length === 0 && !listError && <p>일치하는 처방전이 없습니다.</p>}
           </section>
-
-          {prescriptionRecords.length === 0 && !listError && (
-            <p>저장된 처방전이 없습니다.</p>
-          )}
             {detailPrescription && (
-              <div
+              <div className="workspace-modal-overlay"
                 style={{
                   position: 'fixed',
                   inset: 0,
@@ -676,7 +711,7 @@ const sendPrescription = async (record) => {
                               setPrintCount((count) => count + 1)
                               window.print()
                             } catch (error) {
-                              alert(error.message)
+                              notify(error.message)
                             } finally {
                               setIsPrinting(false)
                             }
@@ -703,7 +738,7 @@ const sendPrescription = async (record) => {
               </div>
             )}
             {editPrescription && (
-              <div
+              <div className="workspace-modal-overlay"
                 style={{
                   position: 'fixed',
                   inset: 0,
@@ -761,7 +796,7 @@ const sendPrescription = async (record) => {
                   <h4>약재 구성</h4>
 
                   {editPrescription.herbs.map((herb, index) => (
-                    <div
+                    <div className="workspace-reveal"
                       key={index}
                       style={{
                         display: 'flex',
@@ -913,7 +948,7 @@ const sendPrescription = async (record) => {
 
 const applyCatalogPrescription = () => {
   if (!catalogDetail) {
-    alert('선택할 처방 정보가 없습니다.')
+    notify('선택할 처방 정보가 없습니다.')
     return
   }
 
@@ -923,9 +958,10 @@ const applyCatalogPrescription = () => {
   setCatalogPrescriptionId(catalogDetail.id)
   setPrescriptionText('')
   setHerbs(catalogDetail.ingredients)
+  setSourceHasIngredients(Boolean(catalogDetail.ingredients?.length))
 
 
-  setSavedPrescription(false)
+  setSavedPrescription(null)
   setShowDirectInput(false)
   setShowPrescriptionSearch(false)
   setCatalogDetail(null)
@@ -935,7 +971,10 @@ const applyCatalogPrescription = () => {
 
   return (
     <div className="workspace-page">
-      <h2 className="workspace-title"><WorkspaceIcon name="document" />AI 신규 처방전 작성 및 저장</h2>
+      {completionFeedback}
+      <header className="workspace-title-banner">
+        <h2 className="workspace-title"><WorkspaceIcon name="document" />AI 신규 처방전 작성 및 저장</h2>
+      </header>
 
       <div className="workspace-editor">
       <aside className="workspace-panel workspace-editor-info">
@@ -982,7 +1021,7 @@ const applyCatalogPrescription = () => {
                         setCatalogOriginal(null)
                         setCatalogResults([])
                         setCatalogError('')
-                        setSavedPrescription(false)
+                        setSavedPrescription(null)
                       }
                     }}
 
@@ -1033,8 +1072,8 @@ const applyCatalogPrescription = () => {
         {recommendedCandidates.length ? (
           <>
             <ol>
-              {(showAllRecommendations ? recommendedCandidates : recommendedCandidates.slice(0, 3)).map((candidate) => (
-                <li key={candidate.id}>
+              {(showAllRecommendations ? recommendedCandidates : recommendedCandidates.slice(0, 3)).map((candidate, index) => (
+                <li key={candidate.id} className={index >= 3 ? 'workspace-reveal' : undefined}>
                   {candidate.name}{' '}
                   <span>{evaluationLabel(candidate)}</span>{' '}
                   <button
@@ -1077,7 +1116,7 @@ const applyCatalogPrescription = () => {
         </button>
 
         {showPrescriptionSearch && (
-          <div
+          <div className="workspace-modal-overlay"
             style={{
               position: 'fixed',
               inset: 0,
@@ -1089,6 +1128,7 @@ const applyCatalogPrescription = () => {
             }}
           >
             <div
+              className="workspace-modal-surface"
               style={{
                 backgroundColor: 'white',
                 padding: '24px',
@@ -1185,7 +1225,7 @@ const applyCatalogPrescription = () => {
               )}
 
               {catalogDetail && (
-                <div
+                <div className="workspace-reveal"
                   style={{
                     padding: '16px',
                     backgroundColor: '#f5f7f6',
@@ -1210,11 +1250,11 @@ const applyCatalogPrescription = () => {
                       </button>
                     </p>
                   ))}
-                  {catalogOriginal && <p style={{ whiteSpace: 'pre-wrap' }}>{catalogOriginal.originalText}</p>}
+                  {catalogOriginal && <p className="workspace-reveal" style={{ whiteSpace: 'pre-wrap' }}>{catalogOriginal.originalText}</p>}
                   {Object.entries({ diseases: '관련 병증', prescriptions: '연결 처방', herbs: '연결 약재', efficacies: '연결 효능' })
                     .filter(([key]) => catalogDetail.relations[key].length > 0)
                     .map(([key, label]) => (
-                      <details key={key}>
+                      <details key={key} className="workspace-disclosure">
                         <summary>{label} ({catalogDetail.relations[key].length}건)</summary>
                         <ul>{catalogDetail.relations[key].map((item) => <li key={item.id}>{item.name}</li>)}</ul>
                       </details>
@@ -1319,7 +1359,7 @@ const applyCatalogPrescription = () => {
       </button>
 
       {showDirectInput && (
-        <div style={{ marginTop: '12px', maxWidth: '700px' }}>
+        <div className="workspace-reveal" style={{ marginTop: '12px', maxWidth: '700px' }}>
           <input
             type="text"
             value={customPrescription}
@@ -1332,7 +1372,7 @@ const applyCatalogPrescription = () => {
             type="button"
             onClick={() => {
               if (!customPrescription.trim()) {
-                alert('처방명을 입력해 주세요.')
+                notify('처방명을 입력해 주세요.')
                 return
               }
 
@@ -1350,9 +1390,10 @@ const applyCatalogPrescription = () => {
         </div>
       )}
         {selectedPrescription !== null && (
-          <div style={{ marginTop: '24px', maxWidth: '700px' }}>
-            <h3>처방 구성 입력</h3>
+          <section className="prescription-composer" aria-labelledby="prescription-compose-title">
+            <h3 id="prescription-compose-title">처방 구성 입력</h3>
 
+            <div className="prescription-metadata">
             <label>
               최종 처방명
               <input value={selectedPrescription} onChange={(event) => setSelectedPrescription(event.target.value)} />
@@ -1365,17 +1406,23 @@ const applyCatalogPrescription = () => {
                 onChange={(event) => setPrescriptionText(event.target.value)}
               />
             </label>
+            </div>
 
+            <div className="prescription-ingredients" key={`${prescriptionSource}:${selectedAiPrescription?.id ?? ''}:${catalogPrescriptionId ?? ''}`}>
+            <div className="prescription-ingredients-heading">
+              <h4>약재와 용량</h4>
+              <button type="button" onClick={addHerb}>+ 약재 추가</button>
+            </div>
+            {herbs.length === 0 && (
+              <p className="prescription-ingredients-empty">
+                {prescriptionSource !== 'manual' && !sourceHasIngredients
+                  ? '기업 자료에 등록된 약재 구성이 없습니다.'
+                  : '입력된 약재가 없습니다.'}
+              </p>
+            )}
             {herbs.map((herb, index) => (
-              <div
-                key={index}
-                style={{
-                  display: 'flex',
-                  gap: '8px',
-                  marginBottom: '10px',
-                  alignItems: 'center',
-                }}
-              >
+              <div key={index} className="prescription-ingredient workspace-reveal">
+                <label className="prescription-ingredient-name">약재명
                 <input
                   type="text"
                   placeholder="약재명"
@@ -1384,8 +1431,8 @@ const applyCatalogPrescription = () => {
                   onChange={(e) =>
                     updateHerb(index, 'name', e.target.value)
                   }
-                  style={{ flex: 2, padding: '10px', minWidth: 0 }}
                 />
+                </label>
 
                 <IngredientDoseFields herb={herb} onChange={(field, value) => updateHerb(index, field, value)} />
 
@@ -1397,16 +1444,19 @@ const applyCatalogPrescription = () => {
                 </button>
               </div>
             ))}
-
-            <button type="button" onClick={addHerb}>
-              + 약재 추가
-            </button>
-          </div>
+            </div>
+          </section>
         )}
 
-      <div style={{ marginTop: '24px' }}>
+      <div className="prescription-composer-actions">
+        <button type="button" onClick={() => navigate('/today')}>오늘의 업무로 돌아가기</button>
+        {savedPrescription && (
+          <button type="button" className="workspace-primary"
+            onClick={() => navigate('/prescriptions', { state: { savedRxId: savedPrescription.rxId } })}>처방 이력 보기</button>
+        )}
         <button
           type="button"
+          className={savedPrescription ? undefined : 'workspace-primary'}
           onClick={savePrescription}
           disabled={isSaving || savedPrescription || !activeConsultationId}
         >
@@ -1417,13 +1467,6 @@ const applyCatalogPrescription = () => {
               : '처방전 저장'}
         </button>
 
-        <button
-          type="button"
-          onClick={() => navigate('/today')}
-          style={{ marginLeft: '10px' }}
-        >
-          오늘의 업무로 돌아가기
-        </button>
       </div>
       </section>
       </div>
