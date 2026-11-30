@@ -2,6 +2,7 @@ import json
 import math
 import secrets
 import hashlib
+import logging
 from fastapi import Query
 from datetime import datetime, timedelta, timezone
 from staff import create_staff_router
@@ -27,9 +28,11 @@ from sqlalchemy import text
 from database import engine
 from catalog import create_catalog_router
 from ai.service import create_ai_router, mark_prescription_selected, validate_prescription_source
+from request_guards import consultation_response, validate_consultation_version, replay_request, remember_request
 
 
 app = FastAPI(title="한의결 API")
+logger = logging.getLogger(__name__)
 SESSION_TTL_SECONDS = int(os.environ["SESSION_TTL_SECONDS"])
 
 if SESSION_TTL_SECONDS <= 0:
@@ -218,7 +221,8 @@ async def request_validation_exception_handler(
 
 @app.exception_handler(SQLAlchemyError)
 async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
-    print("DATABASE ERROR:", repr(exc), flush=True)
+    logger.error('Database request failed: type=%s sqlstate=%s', type(exc).__name__,
+                 getattr(getattr(exc, 'orig', None), 'sqlstate', None))
 
     return JSONResponse(
         status_code=503,
@@ -266,6 +270,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=['ETag'],
 )
 
 
@@ -520,11 +525,15 @@ def create_visit(
     request: VisitCreate,
     account=Depends(require_authenticated_user)
 ):
+    return create_visit_record(request.patientId, account)
+
+
+def create_visit_record(patient_id, account, *, waiting=False):
     if account["ROLE_CD"] != "DESK":
         raise HTTPException(403, "안내데스크 권한이 필요합니다.")
 
     with engine.begin() as connection:
-        require_clinic_references(connection, account, patient=request.patientId)
+        require_clinic_references(connection, account, patient=patient_id)
         patient = connection.execute(
             text("""
                 SELECT "PATIENT_UNIQN", "NAME", "BIRTH_DATE"
@@ -534,7 +543,7 @@ def create_visit(
                 FOR UPDATE
             """),
             {
-                "patient_id": request.patientId,
+                "patient_id": patient_id,
                 "clinic_id": account["CLINIC_UNIQN"]
             }
         ).mappings().first()
@@ -555,7 +564,7 @@ def create_visit(
                   )
                 LIMIT 1
             """),
-            {"patient_id": request.patientId}
+            {"patient_id": patient_id}
         ).scalar_one_or_none()
 
         if existing_visit is not None:
@@ -579,7 +588,7 @@ def create_visit(
                 RETURNING "VISIT_UNIQN", "REGISTERED_AT"
             """),
             {
-                "patient_id": request.patientId,
+                "patient_id": patient_id,
                 "registered_by": account["ACCOUNT_UNIQN"]
             }
         ).mappings().one()
@@ -607,22 +616,33 @@ def create_visit(
             }
         )
 
+        waiting_at = None
+        if waiting:
+            waiting_at = connection.execute(text('''
+                UPDATE "VISIT" SET "STATUS_CD"='WAITING', "WAITING_AT"=CURRENT_TIMESTAMP
+                WHERE "VISIT_UNIQN"=:id RETURNING "WAITING_AT"
+            '''), {'id': visit_id}).scalar_one()
+            connection.execute(text('''
+                INSERT INTO "VISIT_STATUS_HISTORY" ("VISIT_UNIQN","BEFORE_STATUS","AFTER_STATUS","CHANGED_BY")
+                VALUES (:id,'REGISTERED','WAITING',:author)
+            '''), {'id': visit_id, 'author': account['ACCOUNT_UNIQN']})
     return {
         "record": {
             "id": visit_id, "patientId": patient["PATIENT_UNIQN"], "patientName": patient["NAME"],
             "birthDate": patient["BIRTH_DATE"].isoformat() if patient["BIRTH_DATE"] else "",
-            "status": "REGISTERED", "registeredAt": visit["REGISTERED_AT"].isoformat(),
-            "waitingAt": None, "startedAt": None, "completedAt": None,
+            "status": "WAITING" if waiting else "REGISTERED", "registeredAt": visit["REGISTERED_AT"].isoformat(),
+            "waitingAt": waiting_at.isoformat() if waiting_at else None, "startedAt": None, "completedAt": None,
             "doctorId": None, "doctorName": None, "caseId": None,
         },
         "message": "환자 접수가 완료되었습니다.",
         "visitId": visit_id,
-        "patientId": request.patientId,
-        "status": "REGISTERED"
+        "patientId": patient_id,
+        "status": "WAITING" if waiting else "REGISTERED"
     }
 
 class WaitingPatient(BaseModel):
-    id: int
+    model_config = {'strict': True}
+    id: int = Field(gt=0, le=2**63 - 1)
     name: str
     birthDate: str
     phone: str
@@ -794,81 +814,10 @@ def require_clinical_user(request: Request):
 
 
 @app.post("/api/waiting")
-def register_waiting_patient(
-    patient: WaitingPatient,
-    account=Depends(require_authenticated_user)
-):
-    with engine.begin() as connection:
-        existing_patient = connection.execute(
-            text("""
-                SELECT "PATIENT_UNIQN"
-                FROM "PATIENT"
-                WHERE "PATIENT_UNIQN" = :patient_id
-                  AND "CLINIC_UNIQN" = :clinic_id
-            """),
-            {
-                "patient_id": patient.id,
-                "clinic_id": account["CLINIC_UNIQN"]
-            }
-        ).scalar_one_or_none()
-
-        if existing_patient is None:
-            raise HTTPException(
-                status_code=404,
-                detail="등록되지 않은 환자입니다."
-            )
-
-        existing_visit = connection.execute(
-            text("""
-                SELECT "VISIT_UNIQN"
-                FROM "VISIT"
-                WHERE "PATIENT_UNIQN" = :patient_id
-                  AND "STATUS_CD" IN ('REGISTERED', 'WAITING', 'IN_PROGRESS')
-                LIMIT 1
-            """),
-            {"patient_id": patient.id}
-        ).scalar_one_or_none()
-
-        if existing_visit is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="이미 상담 대기 또는 진료 중인 환자입니다."
-            )
-
-        visit_id = connection.execute(
-            text("""
-                INSERT INTO "VISIT" (
-                    "PATIENT_UNIQN",
-                    "REGISTERED_BY",
-                    "STATUS_CD",
-                    "WAITING_AT"
-                )
-                VALUES (
-                    :patient_id,
-                    :registered_by,
-                    'WAITING',
-                    CURRENT_TIMESTAMP
-                )
-                RETURNING "VISIT_UNIQN"
-            """),
-            {
-                "patient_id": patient.id,
-                "registered_by": account["ACCOUNT_UNIQN"]
-            }
-        ).scalar_one()
-
-    new_patient = {
-        **patient.model_dump(),
-        "visitId": visit_id,
-        "status": "대기"
-    }
-
-
-    return {
-        "message": "상담 대기 등록이 완료되었습니다.",
-        "patient": new_patient
-    }
-
+def register_waiting_patient(patient: WaitingPatient, account=Depends(require_authenticated_user)):
+    created = create_visit_record(patient.id, account, waiting=True)
+    return {"message": "상담 대기 등록이 완료되었습니다.", "patient": {
+        **patient.model_dump(), "visitId": created['visitId'], "status": "대기"}}
 
 
 class WaitingStatusUpdate(BaseModel):
@@ -887,7 +836,8 @@ class VisitStatusUpdate(BaseModel):
 def update_visit_status(
     visit_id: int,
     request: VisitStatusUpdate,
-    account=Depends(require_authenticated_user)
+    account=Depends(require_authenticated_user),
+    http_request: Request = None,
 ):
     action = request.action
     account_id = account["ACCOUNT_UNIQN"]
@@ -1091,6 +1041,8 @@ def update_visit_status(
             """), {"visit_id": visit_id, "account_id": account_id}).scalar_one_or_none()
             if case_id is None:
                 raise HTTPException(409, "중단할 상담기록을 찾을 수 없습니다.")
+            validate_consultation_version(connection, case_id, account,
+                http_request.headers.get('if-match') if http_request else None, read_consultation_detail)
             search_id = validate_disease_search(
                 connection, case_id, draft.symptoms.strip(), draft.diseaseSearchId, draft.selectedDiseaseId,
             )
@@ -1368,50 +1320,22 @@ def update_waiting_status(patient_id: int, request: WaitingStatusUpdate,
 
 
 @app.delete("/api/waiting/{patient_id}")
-def cancel_waiting_reception(
-    patient_id: int,
-    account=Depends(require_authenticated_user)
-):
-    if account["ROLE_CD"] != "DESK":
-        raise HTTPException(
-            status_code=403,
-            detail="안내데스크만 접수를 취소할 수 있습니다."
-        )
-
-    with engine.begin() as connection:
-        visit_id = connection.execute(
-            text("""
-                UPDATE "VISIT"
-                SET "STATUS_CD" = 'CANCELLED'
-                WHERE "VISIT_UNIQN" = (
-                    SELECT v."VISIT_UNIQN"
-                    FROM "VISIT" v
-                    JOIN "PATIENT" p
-                        ON v."PATIENT_UNIQN" = p."PATIENT_UNIQN"
-                    WHERE v."PATIENT_UNIQN" = :patient_id
-                      AND p."CLINIC_UNIQN" = :clinic_id
-                      AND v."STATUS_CD" = 'WAITING'
-                    ORDER BY v."VISIT_UNIQN" DESC
-                    LIMIT 1
-                )
-                  AND "STATUS_CD" = 'WAITING'
-                RETURNING "VISIT_UNIQN"
-            """),
-            {
-                "patient_id": patient_id,
-                "clinic_id": account["CLINIC_UNIQN"]
-            }
-        ).scalar_one_or_none()
-
+def cancel_waiting_reception(patient_id: int, reason: str = Query(min_length=1, max_length=1000),
+                             account=Depends(require_authenticated_user)):
+    if account['ROLE_CD'] != 'DESK':
+        raise HTTPException(403, '안내데스크만 접수를 취소할 수 있습니다.')
+    with engine.connect() as connection:
+        visit_id = connection.execute(text('''
+            SELECT v."VISIT_UNIQN" FROM "VISIT" v
+            JOIN "PATIENT" p ON p."PATIENT_UNIQN"=v."PATIENT_UNIQN"
+            WHERE v."PATIENT_UNIQN"=:patient AND p."CLINIC_UNIQN"=:clinic
+              AND v."STATUS_CD"='WAITING'
+            ORDER BY v."VISIT_UNIQN" DESC LIMIT 1
+        '''), {'patient':patient_id,'clinic':account['CLINIC_UNIQN']}).scalar_one_or_none()
     if visit_id is None:
-        raise HTTPException(
-            status_code=409,
-            detail="대기 중인 환자만 접수를 취소할 수 있습니다."
-        )
-
-    return {
-        "message": "접수가 취소되었습니다."
-    }
+        raise HTTPException(409, '대기 중인 환자만 접수를 취소할 수 있습니다.')
+    update_visit_status(visit_id, VisitStatusUpdate(action='CANCEL',reason=reason,consultation=None), account)
+    return {'message':'접수가 취소되었습니다.'}
 
 
 from datetime import datetime
@@ -1674,6 +1598,7 @@ def complete_visit_if_ready(connection, case_id, account_id):
 def update_consultation(
     case_id: int,
     request: ConsultationWrite,
+    http_request: Request,
     account=Depends(require_clinical_user)
 ):
     validate_consultation_write(request)
@@ -1682,6 +1607,8 @@ def update_consultation(
         with engine.begin() as connection:
             record = get_editable_consultation(connection, case_id, account)
             validate_consultation_save_state(record, account)
+            validate_consultation_version(connection, case_id, account,
+                                         http_request.headers.get('if-match'), read_consultation_detail)
             search_id = validate_disease_search(
                 connection, case_id, request.symptoms.strip(),
                 request.diseaseSearchId, request.selectedDiseaseId
@@ -1708,7 +1635,7 @@ def update_consultation(
                 }
             )
             complete_visit_if_ready(connection, case_id, account["ACCOUNT_UNIQN"])
-            return {"record": read_consultation_detail(connection, case_id, account)}
+            return consultation_response(read_consultation_detail(connection, case_id, account))
 
     if request.operation == "CORRECT":
         import json
@@ -1721,6 +1648,8 @@ def update_consultation(
             )
 
             # v1.3: 정정 시에도 원래 검색 실행과 후보의 연결을 검증한다.
+            validate_consultation_version(connection, case_id, account,
+                                         http_request.headers.get('if-match'), read_consultation_detail)
             # 가장 최근 검색 ID만 허용하는 제한은 두지 않는다.
             search_id = validate_disease_search(
                 connection, case_id, request.symptoms.strip(),
@@ -1823,12 +1752,13 @@ def update_consultation(
                 }
             )
 
-            return {"record": read_consultation_detail(connection, case_id, account)}
+            return consultation_response(read_consultation_detail(connection, case_id, account))
 
 @app.post("/api/consultations/{case_id}/complete")
 def complete_consultation(
     case_id: int,
     request: ConsultationWrite,
+    http_request: Request,
     account=Depends(require_clinical_user)
 ):
     validate_consultation_write(request)
@@ -1860,6 +1790,8 @@ def complete_consultation(
 
         validate_consultation_save_state(record, account)
 
+        validate_consultation_version(connection, case_id, account,
+                                     http_request.headers.get('if-match'), read_consultation_detail)
         search_id = validate_disease_search(
             connection, case_id, request.symptoms.strip(),
             request.diseaseSearchId, request.selectedDiseaseId,
@@ -1890,7 +1822,7 @@ def complete_consultation(
 
         complete_visit(connection, record["VISIT_UNIQN"], account["ACCOUNT_UNIQN"])
 
-        return {"record": read_consultation_detail(connection, case_id, account)}
+        return consultation_response(read_consultation_detail(connection, case_id, account))
 
 # v1.3: 상담 초안은 방문 START에서 생성하며 별도 POST 생성 API를 두지 않는다.
 
@@ -2186,7 +2118,7 @@ def get_consultation_detail(
     account=Depends(require_clinical_user)
 ):
     with engine.connect() as connection:
-        return {"record": read_consultation_detail(connection, case_id, account)}
+        return consultation_response(read_consultation_detail(connection, case_id, account))
 
 
 
@@ -2223,6 +2155,7 @@ class PrescriptionSendRequest(BaseModel):
 @app.post("/api/prescriptions", status_code=201)
 def save_prescription(
     request: PrescriptionWrite,
+    http_request: Request,
     account=Depends(require_clinical_user)
 ):
     prescription_name = request.prescriptionName.strip()
@@ -2241,6 +2174,11 @@ def save_prescription(
 
     with engine.begin() as connection:
         require_clinic_references(connection, account, case=request.caseId)
+        request_key = http_request.headers.get('idempotency-key')
+        payload = request.model_dump()
+        replay = replay_request(connection, account['ACCOUNT_UNIQN'], 'prescription.create', request_key, payload)
+        if replay is not None:
+            return replay
         consultation = connection.execute(
             text("""
                 SELECT
@@ -2344,34 +2282,34 @@ def save_prescription(
         mark_prescription_selected(connection, request)
         visit_completed = complete_visit_if_ready(connection, request.caseId, account["ACCOUNT_UNIQN"])
 
-    return {
-        "visitCompleted": visit_completed,
-        "record": {
-            "rxId": rx_id,
-            "versionId": version["RX_VERSION_UNIQN"],
-            "versionNo": 1,
-            "caseId": request.caseId,
-            "visitId": consultation["VISIT_UNIQN"],
-            "patientId": consultation["PATIENT_UNIQN"],
-            "authorId": account["ACCOUNT_UNIQN"],
-            "patientName": consultation["patient_name"],
-            "birthDate": str(consultation["birth_date"]),
-            "authorName": consultation["author_name"],
-            "registeredAt": consultation["REGISTERED_AT"].isoformat(),
-            "diagnosisText": request.diagnosisText,
-            "prescriptionName": prescription_name,
-            "prescriptionText": request.prescriptionText,
-            "prescriptionId": request.prescriptionId,
-            "prescriptionSearchId": request.prescriptionSearchId,
-            "ingredients": ingredients,
-            "savedBy": account["ACCOUNT_UNIQN"],
-            "savedByName": consultation["author_name"],
-            "savedAt": version["CREATED_AT"].isoformat(),
-            "change": None
+        result = {
+            "visitCompleted": visit_completed,
+            "record": {
+                "rxId": rx_id,
+                "versionId": version["RX_VERSION_UNIQN"],
+                "versionNo": 1,
+                "caseId": request.caseId,
+                "visitId": consultation["VISIT_UNIQN"],
+                "patientId": consultation["PATIENT_UNIQN"],
+                "authorId": account["ACCOUNT_UNIQN"],
+                "patientName": consultation["patient_name"],
+                "birthDate": str(consultation["birth_date"]),
+                "authorName": consultation["author_name"],
+                "registeredAt": consultation["REGISTERED_AT"].isoformat(),
+                "diagnosisText": request.diagnosisText,
+                "prescriptionName": prescription_name,
+                "prescriptionText": request.prescriptionText,
+                "prescriptionId": request.prescriptionId,
+                "prescriptionSearchId": request.prescriptionSearchId,
+                "ingredients": ingredients,
+                "savedBy": account["ACCOUNT_UNIQN"],
+                "savedByName": consultation["author_name"],
+                "savedAt": version["CREATED_AT"].isoformat(),
+                "change": None
+            }
         }
-    }
-
-
+        remember_request(connection, account['ACCOUNT_UNIQN'], 'prescription.create', request_key, payload, result)
+        return result
 
 
 @app.get("/api/prescriptions")
@@ -3194,7 +3132,7 @@ def login(request: LoginRequest, response: Response, http_request: Request):
                 FROM "ACCOUNT" a
                 LEFT JOIN "CLINIC" c
                     ON c."CLINIC_UNIQN" = a."CLINIC_UNIQN"
-                WHERE LOWER(a."EMAIL") = LOWER(:email)
+                WHERE LOWER(BTRIM(a."EMAIL")) = LOWER(:email)
             """),
             {"email": request.email.strip()}
         ).mappings().first()

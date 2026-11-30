@@ -16,7 +16,7 @@ from catalog import corporate_data
 from prescription_ingredients import validate_ingredient_copy
 from .explanations import explain, state
 from .evidence_checks import check_record, verify_candidate
-from .symptom_context import analyze_symptoms
+from .symptom_context import analyze_symptoms, ContextInputError, MAX_CONTEXT_CHARACTERS
 
 logger = logging.getLogger(__name__)
 model_process_lock = Lock()
@@ -26,7 +26,8 @@ DEPENDENCY_FAILURE = "기업 검색 자료 또는 임베딩 실행을 확인할 
 class DiseaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     caseId: Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-    symptoms: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
+    symptoms: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1,
+                                             max_length=MAX_CONTEXT_CHARACTERS)]
 
 
 SearchId = Annotated[str, StringConstraints(strict=True, pattern=r"^[1-9][0-9]{0,9}$")]
@@ -54,10 +55,11 @@ def queued_job():
 
 def initial_explanations(rows, symptoms, data, assessment=None):
     assessment = assessment if assessment is not None else analyze_symptoms(symptoms, data or {})
-    # Send only verified registered expressions, never free-form patient input.
-    terms = assessment['affirmedTerms']
+    # Verified additional spans can support explanations, but cannot enter the shared cache.
+    terms = assessment.get('searchTerms', assessment['affirmedTerms'])
     jobs = {str(row['id']):queued_job() for row in rows[:3] if eligible(row)} if terms else {}
     return {"explanations": jobs, "explanationTerms": terms, "inputAssessment": assessment,
+            "explanationCacheAllowed": set(terms).issubset(assessment['affirmedTerms']),
             "versions": dict(data.get("versions", {})) if data else {}}
 
 
@@ -159,7 +161,12 @@ def create_ai_router(require_clinical_user, get_editable_consultation, validate_
 
             data = get_runtime()
             assessment = analyze_symptoms(request.symptoms, data)
-            rows = diseases_for(request.symptoms, data, assessment)
+            if assessment.get('status') == 'UNAVAILABLE':
+                failure = (503, '증상 문맥 확인을 완료하지 못했습니다. 잠시 후 다시 시도해주세요.')
+            else:
+                rows = diseases_for(request.symptoms, data, assessment)
+        except ContextInputError as error:
+            raise HTTPException(400, str(error)) from error
         except (ImportError, OSError, ValueError, KeyError, RuntimeError):
             logger.exception("Company disease search dependency failed")
             failure = (503, DEPENDENCY_FAILURE)
@@ -169,7 +176,9 @@ def create_ai_router(require_clinical_user, get_editable_consultation, validate_
 
         explanation_context = initial_explanations(rows, request.symptoms, data, assessment) if not failure else {}
         if not failure:
-            explanation_context["versions"]["rankingPolicy"] = "rrf-k60-v1.3"
+            explanation_context["versions"]["rankingPolicy"] = "rrf-k60-keyword-idf-ties-v2"
+        elif assessment is not None:
+            explanation_context['inputAssessment'] = assessment
         jobs = explanation_context.get("explanations", {})
         with engine.begin() as connection:
             record = get_editable_consultation(connection, request.caseId, account)
@@ -476,6 +485,8 @@ def create_ai_router(require_clinical_user, get_editable_consultation, validate_
                             from .runtime import get_runtime
 
                             checks = verify_candidate(search, candidate, get_runtime(), corporate_data())
+                            candidate = {**candidate, '_cacheAllowed': context.get('explanationCacheAllowed',
+                                         not context.get('inputAssessment', {}).get('searchTerms'))}
                             result, trace = explain(candidate, terms, cancelled, checks=checks)
                         else:
                             result = state("INCOMPLETE", "설명에 사용할 수 있는 등록 증상 표현을 확인하지 못했습니다.")

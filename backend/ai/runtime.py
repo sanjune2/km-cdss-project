@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from ai_rrf import fuse_rrf
+from ai_rrf import fuse_rrf, rank_keywords
 from ai_semantic import search_semantic
 from scripts.load_search_data import (
     DATA_FILES, check_chunk_links, check_npy_matrix, check_references,
@@ -106,16 +106,13 @@ def diseases_for(symptoms, data, assessment=None):
     if not search_terms:
         return []
     by_id = {row["DIS_UNIQN"]: row for row in data["diseases"]}
-    keyword_ids = sorted(
-        {row["DIS_UNIQN"] for row in data["keywords"] if row["term"].strip() in terms},
-        key=lambda item_id: (by_id[item_id]["ATT_DIS_NM"], item_id),
-    )[:30]
+    keyword_ids, keyword_ranks = rank_keywords(terms, data['keywords'], data['diseases'])
     semantic = search_semantic(
         data["embedder"].encode_query(' '.join(search_terms)), data["diseases"], data["chunks"], data["matrix"],
     )
     semantic_by_id = {row["id"]: row for row in semantic}
     chunks = {row["chunk_id"]: row for row in data["chunks"]}
-    rows = fuse_rrf(keyword_ids, list(semantic_by_id), data["diseases"])
+    rows = fuse_rrf(keyword_ids, list(semantic_by_id), data["diseases"], keyword_ranks=keyword_ranks)
     for row in rows:
         item_id = row["id"]
         match = semantic_by_id.get(item_id)
@@ -125,7 +122,7 @@ def diseases_for(symptoms, data, assessment=None):
         row["_sources"] = sources
         row["_trace"] = {
             "name": row["name"],
-            "keywordRank": keyword_ids.index(item_id) + 1 if item_id in keyword_ids else None,
+            "keywordRank": keyword_ranks.get(item_id),
             "semantic": match,
             "affirmedTerms": terms,
         }

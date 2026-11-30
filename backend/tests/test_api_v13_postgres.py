@@ -47,7 +47,7 @@ class ApiV13Postgres(unittest.TestCase):
         persistent = (
             "LOGIN_SESSION", "CASE_RECORD", "CASE_REVISION", "VISIT_STATUS_HISTORY",
             "SEARCH_LOG", "SEARCH_RESULT", "PRESP_SEARCH_RESULT", "PATIENT_PRESP",
-            "PATIENT_PRESP_VERSION", "PRESP_DELIVERY",
+            "PATIENT_PRESP_VERSION", "PRESP_DELIVERY", "API_REQUEST_DEDUP",
         )
         ids = {"VISIT": "VISIT_UNIQN"}
         for name in persistent:
@@ -492,4 +492,103 @@ class ApiV13Postgres(unittest.TestCase):
         self.call('GET','/api/auth/me',401,user='other-browser')
         self.call('POST','/api/auth/login',401,user=None,body={'email':'author@example.invalid','password':PASSWORD})
         self.call('POST','/api/auth/login',200,user=None,body={'email':'author@example.invalid','password':'Changed-test-only-93!'})
+
+    def test_context_outage_is_failed_but_valid_negation_is_completed(self):
+        data={'version':'fixture','versions':{},'keywords':[{'term':'기침','DIS_UNIQN':5062}]}
+        with patch.object(self.runtime,'get_runtime',return_value=data), patch('ai.explanations.complete_json',side_effect=OSError('synthetic outage')):
+            self.call('POST','/api/ai/symptoms',503,body={'caseId':1,'symptoms':'기침이 계속 심해져요.'})
+        row=self.sql('SELECT "SEARCH_STATUS","INPUT_CONTEXT" FROM "SEARCH_LOG" ORDER BY "SEARCH_UNIQN" DESC LIMIT 1').mappings().one()
+        self.assertEqual(row['SEARCH_STATUS'],'FAILED')
+        self.assertEqual(row['INPUT_CONTEXT']['inputAssessment']['status'],'UNAVAILABLE')
+        with patch.object(self.runtime,'get_runtime',return_value=data):
+            result=self.call('POST','/api/ai/symptoms',200,body={'caseId':1,'symptoms':'기침은 없어요.'})
+        self.assertEqual(result['total'],0)
+        self.assertEqual(result['inputAssessment']['status'],'ASSESSED')
+
+    def test_context_budget_rejected_before_search_persistence(self):
+        data={'version':'fixture','keywords':[{'term':'기침','DIS_UNIQN':5062}]}
+        before=self.sql('SELECT count(*) FROM "SEARCH_LOG"').scalar_one()
+        with patch.object(self.runtime,'get_runtime',return_value=data),patch('ai.explanations.complete_json') as model:
+            for symptoms in ('x'*513,'기침 '*13):
+                self.call('POST','/api/ai/symptoms',400,body={'caseId':1,'symptoms':symptoms})
+            model.assert_not_called()
+        self.assertEqual(self.sql('SELECT count(*) FROM "SEARCH_LOG"').scalar_one(),before)
+
+    def test_additional_symptom_explanation_uses_private_request_path(self):
+        assessment={'affirmedTerms':[],'searchTerms':['가래'],'mentions':[]}
+        context=self.service.initial_explanations([{'id':1,'_sources':[{'id':'s'}]}],'가래',{},assessment)
+        self.assertEqual(context['explanationTerms'],['가래'])
+        self.assertEqual(len(context['explanations']),1)
+        self.assertFalse(context['explanationCacheAllowed'])
+
+    def test_legacy_waiting_enforces_desk_and_records_both_transitions(self):
+        self.sql('''INSERT INTO "PATIENT" ("PATIENT_UNIQN","CLINIC_UNIQN","NAME","BIRTH_DATE")
+                    VALUES (8,1,'synthetic','2000-01-01')''')
+        body={'id':8,'name':'synthetic','birthDate':'2000-01-01','phone':'000','address':'synthetic'}
+        self.call('POST','/api/waiting',403,body=body)
+        result=self.call('POST','/api/waiting',200,user='desk',body=body)
+        rows=self.sql('''SELECT "AFTER_STATUS" FROM "VISIT_STATUS_HISTORY"
+                         WHERE "VISIT_UNIQN"=:id ORDER BY "HISTORY_UNIQN"''',id=result['patient']['visitId']).scalars().all()
+        self.assertEqual(rows,['REGISTERED','WAITING'])
+        self.call('POST','/api/waiting',409,user='desk',body=body)
+
+    def test_legacy_cancel_requires_reason_and_records_history(self):
+        self.call('DELETE','/api/waiting/3',400,user='desk')
+        self.call('DELETE','/api/waiting/3?reason=synthetic-cancel',200,user='desk')
+        row=self.sql('SELECT "AFTER_STATUS","REASON" FROM "VISIT_STATUS_HISTORY" WHERE "VISIT_UNIQN"=4').mappings().one()
+        self.assertEqual((row['AFTER_STATUS'],row['REASON']),('CANCELLED','synthetic-cancel'))
+
+    def test_consultation_etag_blocks_stale_save_correction_complete_and_pause(self):
+        original=self.client.get('/api/consultations/1',headers={'Cookie':'session=author'})
+        self.assertEqual(original.status_code,200)
+        old=original.headers['etag']
+        body=self.draft(consultationText='newer saved note')
+        saved=self.client.patch('/api/consultations/1',headers={'Cookie':'session=author','If-Match':old},json=body)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertNotEqual(old,saved.headers['etag'])
+        for method,path,payload in (
+            ('PATCH','/api/consultations/1',self.draft(consultationText='stale note')),
+            ('PATCH','/api/consultations/1',self.draft(operation='CORRECT',reason='correction')),
+            ('POST','/api/consultations/1/complete',self.draft()),
+            ('PATCH','/api/visits/1/status',self.visit('PAUSE','reason',self.draft())),
+        ):
+            with self.subTest(path=path,payload=payload):
+                response=self.client.request(method,path,headers={'Cookie':'session=author','If-Match':old},json=payload)
+                self.assertEqual(response.status_code,409,response.text)
+        self.assertEqual(self.sql('SELECT "CONSULTATION_TEXT" FROM "CASE_RECORD" WHERE "CASE_UNIQN"=1').scalar_one(),'newer saved note')
+        self.assertEqual(self.sql('SELECT "STATUS_CD" FROM "VISIT" WHERE "VISIT_UNIQN"=1').scalar_one(),'IN_PROGRESS')
+
+    def test_prescription_request_key_replays_and_rejects_changed_payload(self):
+        headers={'Cookie':'session=author','Idempotency-Key':'synthetic-key-01'}
+        first=self.client.post('/api/prescriptions',headers=headers,json=self.prescription())
+        repeated=self.client.post('/api/prescriptions',headers=headers,json=self.prescription())
+        changed=self.client.post('/api/prescriptions',headers=headers,json=self.prescription(prescriptionName='changed'))
+        self.assertEqual(first.status_code,201,first.text)
+        self.assertEqual(repeated.status_code,201,repeated.text)
+        self.assertEqual(first.json(),repeated.json())
+        self.assertEqual(changed.status_code,409,changed.text)
+        self.assertEqual(self.sql('SELECT count(*) FROM "PATIENT_PRESP"').scalar_one(),1)
+        self.assertEqual(self.sql('SELECT count(*) FROM "API_REQUEST_DEDUP"').scalar_one(),1)
+
+    def test_prescription_replay_and_clinical_writes_are_atomic(self):
+        self.sql('ALTER TABLE "API_REQUEST_DEDUP" ADD CONSTRAINT reject_replay CHECK (FALSE)')
+        headers={'Cookie':'session=author','Idempotency-Key':'synthetic-key-02'}
+        failed=self.client.post('/api/prescriptions',headers=headers,json=self.prescription())
+        self.assertEqual(failed.status_code,503,failed.text)
+        self.assertEqual(self.sql('SELECT count(*) FROM "PATIENT_PRESP"').scalar_one(),0)
+        self.assertEqual(self.sql('SELECT count(*) FROM "PATIENT_PRESP_VERSION"').scalar_one(),0)
+        self.sql('ALTER TABLE "API_REQUEST_DEDUP" DROP CONSTRAINT reject_replay')
+        retried=self.client.post('/api/prescriptions',headers=headers,json=self.prescription())
+        self.assertEqual(retried.status_code,201,retried.text)
+
+    def test_database_error_log_does_not_include_input_or_sql(self):
+        import asyncio
+        from sqlalchemy.exc import IntegrityError
+        error=IntegrityError('SELECT private_sql',{'patient':'private-patient'},Exception('private-detail'))
+        with self.assertLogs(self.main.logger,level='ERROR') as captured:
+            asyncio.run(self.main.sqlalchemy_exception_handler(None,error))
+        joined=' '.join(captured.output)
+        self.assertIn('IntegrityError',joined)
+        self.assertNotIn('private-',joined)
+        self.assertNotIn('private_sql',joined)
 

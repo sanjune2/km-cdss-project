@@ -39,6 +39,10 @@ def search_semantic(query_vector, diseases, chunks, matrix):
     best = {}
     for chunk, similarity in zip(disease_chunks, similarities):
         disease_id, score = chunk['entity_id'], float(similarity)
+        # A nonpositive cosine is not evidence for a semantic candidate. This is
+        # a mathematical floor, not a clinically calibrated confidence threshold.
+        if score <= 0:
+            continue
         previous = best.get(disease_id)
         if previous is None or score > previous['semanticScore']:
             best[disease_id] = {'id': disease_id, 'name': names[disease_id], 'semanticScore': score,
